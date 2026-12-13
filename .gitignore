@@ -1,0 +1,16 @@
+# Saídas de build
+bin/
+obj/
+publish/
+
+# Backups locais das versões
+backups/
+
+# Arquivos de usuário/IDE
+*.user
+*.suo
+.vs/
+.idea/
+
+# Logs e configurações locais
+*.log

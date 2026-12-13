@@ -1,0 +1,182 @@
+# Relógio da Área de Trabalho
+
+Overlay para Windows que desenha um relógio, métricas do computador e o clima **atrás dos ícones da área de trabalho**, em todos os monitores. Fica visível apenas quando a área de trabalho está à mostra, não recebe cliques e não rouba o foco.
+
+## Recursos
+
+- Relógio grande com horas, minutos, segundos e data em português.
+- Cartão com três seções em tempo real, cada uma com valor, detalhe e gráfico dos últimos 90 segundos:
+  - **Processador**: uso, número de núcleos e histórico.
+  - **Memória RAM**: uso, quantidade usada/total e histórico.
+  - **Rede**: velocidade total, download/upload e histórico.
+- Widget de clima no canto superior direito, com ícone (sol, lua, nuvens, chuva, neve, neblina ou trovoada), temperatura atual e mínima/máxima do dia.
+- Fundos selecionáveis pela bandeja:
+  - **Gradiente** (visual original).
+  - **Papel de parede do Windows** (inclusive por monitor).
+  - **Imagem personalizada** (JPG, PNG, BMP, GIF, WebP).
+  - **Vídeo personalizado** (MP4, M4V, WMV, AVI, MKV, MOV), em repetição e sem som.
+- Um relógio independente em **cada monitor** conectado.
+- Anúncio falado da hora cheia em português (voz SAPI do Windows).
+- Ícone na bandeja com **Abrir**, **Fundo**, **Clima**, **Iniciar com o Windows** e **Fechar**.
+- Inicialização automática opcional junto com o Windows, sem privilégios de administrador.
+- Janela transparente ao mouse e sem ativação: pastas, ícones, área de trabalho e demais programas continuam funcionando normalmente.
+- Reorganização automática quando monitores são conectados/desconectados ou a resolução muda.
+
+## Requisitos
+
+- Windows 10 ou 11.
+- .NET 8 (Windows Desktop Runtime) instalado.
+- Voz de português no Windows para o anúncio da hora (por exemplo, "Microsoft Maria Desktop - Portuguese (Brazil)").
+- Conexão com a internet para o clima (opcional; o restante funciona offline).
+
+## Como compilar e executar
+
+```powershell
+dotnet build -c Release
+dotnet run -c Release
+```
+
+Ou execute diretamente o binário:
+
+```text
+bin\Release\net8.0-windows\RelogioDesktop.exe
+```
+
+Para gerar uma pasta pronta para distribuir:
+
+```powershell
+dotnet publish -c Release -r win-x64 --self-contained false -o publish
+```
+
+Para não depender do runtime instalado, use `--self-contained true`.
+
+## Uso
+
+O aplicativo inicia minimizado, apenas com o ícone na bandeja do sistema.
+
+- **Abrir**: garante que o relógio esteja ativo e reposicionado em todos os monitores.
+- **Fundo**:
+  - **Gradiente (padrão)**: volta ao visual original, sem imagem de fundo.
+  - **Papel de parede do Windows**: mostra uma cópia do papel de parede atual, respeitando o estilo configurado no Windows (preencher, ajustar, esticar, centralizar, lado a lado ou abranger).
+  - **Imagem personalizada...**: escolhe uma imagem do computador. Ela é ajustada para preencher cada monitor.
+  - **Vídeo personalizado...**: escolhe um vídeo que fica em repetição, sem áudio. Se o formato não for suportado pelo Windows, o aplicativo avisa e mantém o fundo gradiente.
+  - **Remover fundo personalizado**: descarta a imagem/vídeo escolhido e volta a exibir o papel de parede do Windows.
+- **Clima**:
+  - **Atualizar agora**: busca novamente as condições atuais.
+  - **Definir cidade...**: pesquisa pelo nome e define a cidade manualmente.
+  - **Usar localização automática**: estima a cidade pelo IP público.
+- **Falar a hora agora**: reproduz o anúncio na hora, para testar a voz sem esperar a próxima hora cheia.
+- **Iniciar com o Windows**: marca/desmarca a inicialização automática. Quando ativado, o relógio abre junto com o Windows, já minimizado na bandeja, sem janela e sem pedir senha de administrador.
+- **Fechar**: encerra o aplicativo por completo.
+- Duplo clique no ícone da bandeja também executa **Abrir**.
+
+O relógio fica atrás dos ícones da área de trabalho. Para vê-lo, minimize as janelas ou use `Win + D`. Ele não aparece sobre janelas abertas.
+
+## Clima e privacidade
+
+O clima usa os serviços gratuitos [Open-Meteo](https://open-meteo.com/) (previsão e pesquisa de cidades) e, quando a localização é automática, [ipwho.is](https://ipwho.is/) ou [ipapi.co](https://ipapi.co/) para estimar a cidade a partir do IP público.
+
+- Nenhuma conta ou chave de API é necessária.
+- Apenas latitude/longitude e o nome da cidade são enviados ao Open-Meteo.
+- A localização automática pode errar a cidade; use **Clima → Definir cidade...** para corrigir.
+- O clima é atualizado a cada 20 minutos e também ao abrir o aplicativo.
+- Sem internet, o widget mantém a última informação obtida e o restante do aplicativo continua funcionando.
+
+## Fundo em vídeo: desempenho
+
+O vídeo é decodificado pelo WPF e redesenhado a cerca de 15 quadros por segundo, com resolução interna limitada a 960×540 e ampliação suave para o tamanho do monitor. Isso mantém o consumo razoável em computadores modestos, mas **o fundo em vídeo consome mais CPU do que os demais modos**, especialmente com dois ou mais monitores, porque cada monitor tem seu próprio player.
+
+- Formatos realmente suportados dependem dos codecs instalados no Windows. MP4/H.264 e WMV costumam funcionar; codecs exóticos podem falhar.
+- Em caso de falha, o fundo gradiente é usado automaticamente e o erro é registrado em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
+- Para menor consumo, prefira **Gradiente**, **Papel de parede do Windows** ou **Imagem personalizada**.
+
+## Anúncio da hora
+
+No início de cada hora (nos primeiros 10 segundos), o aplicativo fala a hora com a voz portuguesa do Windows:
+
+- "Agora é meia-noite."
+- "Agora é uma hora."
+- "Agora são duas horas." … "Agora são vinte e três horas."
+- "Agora é meio-dia."
+
+Se nenhuma voz em português estiver instalada, ele usa a voz padrão do sistema. Para instalar outra voz, acesse **Configurações → Hora e idioma → Fala** no Windows.
+
+Para testar sem esperar a hora cheia, use **Falar a hora agora** no menu da bandeja. O anúncio usa o mesmo caminho de voz do anúncio automático. Se a voz falhar, o motivo é registrado em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
+
+## Configuração
+
+As preferências ficam em:
+
+```text
+%LOCALAPPDATA%\RelogioDesktop\config.json
+```
+
+Exemplo:
+
+```json
+{
+  "Version": 2,
+  "BackgroundMode": "Gradient",
+  "BackgroundPath": null,
+  "WeatherLatitude": -22.9055645,
+  "WeatherLongitude": -47.0608256,
+  "WeatherCity": "Campinas, Sao Paulo"
+}
+```
+
+Os modos de fundo são `Gradient`, `WindowsWallpaper`, `Image` e `Video`. O arquivo é criado/atualizado automaticamente pelas opções da bandeja. Para voltar às configurações originais, feche o aplicativo e apague esse arquivo.
+
+A inicialização automática não fica nesse arquivo: ela usa a chave do usuário no registro do Windows.
+
+```text
+HKCU\Software\Microsoft\Windows\CurrentVersion\Run
+Valor: RelogioDesktop = "caminho\completo\RelogioDesktop.exe"
+```
+
+Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho na próxima abertura. Para remover, use **Iniciar com o Windows** na bandeja (desmarca) ou apague o valor `RelogioDesktop` no registro.
+
+## Observações técnicas
+
+- O formulário é acoplado como janela filha do `WorkerW` do Explorer (a camada do papel de parede), usando `SetParent` e estilos `WS_CHILD`, `WS_EX_TRANSPARENT`, `WS_EX_TOOLWINDOW` e `WS_EX_NOACTIVATE`.
+- Cada monitor recebe uma janela própria, posicionada em coordenadas de tela convertidas para o cliente do `WorkerW`.
+- O uso de CPU é calculado por `GetSystemTimes`, comparando os tempos de ocioso/kernel/usuário entre amostras de 1 segundo.
+- A memória usa `GlobalMemoryStatusEx`; a rede soma os contadores `GetIPStatistics` dos adaptadores ativos e calcula a diferença por segundo.
+- O papel de parede por monitor é lido pela interface COM `IDesktopWallpaper`; o estilo vem do registro do Windows. A leitura é feita fora do `WM_PAINT`, porque chamadas COM não podem ser feitas durante o processamento síncrono de entrada.
+- O vídeo usa `MediaPlayer` do WPF em um thread STA dedicado, renderiza cada quadro com `RenderTargetBitmap` e copia os pixels para um `Bitmap` GDI+ desenhado pelo WinForms.
+- O clima usa `HttpClient` com tempo limite de 15 segundos e atualização a cada 20 minutos.
+- A inicialização automática grava o caminho do executável na chave `Run` do usuário; se o Explorer ainda não estiver pronto no logon, o acoplamento é tentado novamente por até 30 segundos.
+- A fala usa a API COM `SAPI.SpVoice`, em uma thread STA separada, sem pacotes NuGet.
+- O aplicativo usa instância única (mutex). Se já estiver aberto, exibe um aviso em vez de iniciar outra cópia.
+
+## Solução de problemas
+
+- **O relógio não aparece**: minimize as janelas ou pressione `Win + D`. Use **Abrir** no ícone da bandeja para reposicionar.
+- **O relógio sumiu após reiniciar o Explorer**: use **Abrir** no ícone da bandeja para reacoplar.
+- **O fundo personalizado não aparece**: confira se o arquivo ainda existe no caminho escolhido; use **Fundo → Remover fundo personalizado** para voltar ao papel de parede.
+- **O vídeo não toca**: o codec pode não estar instalado. O aplicativo volta ao gradiente e registra o motivo no log. Teste um MP4/H.264.
+- **Sem voz**: use **Falar a hora agora** na bandeja para testar. Verifique se há uma voz em português instalada, se o volume do sistema está ativo e se o dispositivo de saída correto está selecionado. Falhas de voz ficam registradas em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
+- **Clima errado ou indisponível**: defina a cidade manualmente em **Clima → Definir cidade...** e verifique a conexão com a internet.
+- **Não inicia com o Windows**: abra a bandeja e confira se **Iniciar com o Windows** está marcado. Se o executável foi movido, a opção é corrigida ao abrir o aplicativo; marque novamente se necessário.
+- **Erros**: consulte o log em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
+
+## Estrutura
+
+| Arquivo | Responsabilidade |
+| --- | --- |
+| `Program.cs` | Instância única, inicialização e log global de erros. |
+| `TrayApplicationContext.cs` | Ciclo de vida, bandeja, menus de fundo/clima/inicialização e sincronização dos monitores. |
+| `ClockModel.cs` | Hora, CPU, RAM, rede, clima e anúncio compartilhados entre os monitores. |
+| `ClockForm.cs` | Desenho do relógio, fundo, clima e cartão de métricas. |
+| `AppSettings.cs` | Leitura/gravação de `config.json`. |
+| `DesktopHost.cs` | Descoberta do `WorkerW` e acoplamento ao papel de parede. |
+| `DesktopWallpaper.cs` | Leitura do papel de parede por monitor e estilo do Windows. |
+| `VideoBackground.cs` | Reprodução/renderização do vídeo de fundo via WPF. |
+| `CityDialog.cs` | Diálogo de pesquisa e escolha da cidade do clima. |
+| `WeatherService.cs` | Geocodificação, localização por IP e previsão Open-Meteo. |
+| `NativeMethods.cs` | Declarações P/Invoke (janelas e memória). |
+| `CpuSampler.cs` | Amostragem de CPU via `GetSystemTimes`. |
+| `MemorySampler.cs` | Amostragem de RAM via `GlobalMemoryStatusEx`. |
+| `NetworkSampler.cs` | Amostragem de rede via `NetworkInterface`. |
+| `HourlySpeaker.cs` | Anúncio da hora via SAPI. |
+| `StartupRegistration.cs` | Ativação da inicialização automática com o Windows (registro do usuário). |
+| `AppLog.cs` | Registro de erros em disco. |
