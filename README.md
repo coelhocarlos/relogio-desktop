@@ -4,7 +4,7 @@
 
 Overlay para Windows que desenha um relógio, métricas do computador e o clima **atrás dos ícones da área de trabalho**, em todos os monitores. Fica visível apenas quando a área de trabalho está à mostra, não recebe cliques e não rouba o foco.
 
-<img src="docs/screenshot.png" alt="Captura de tela do relógio da área de trabalho" width="100%">
+<img src="docs/screenshot.jpg" alt="Captura de tela do relógio da área de trabalho" width="100%">
 
 ## Recursos
 
@@ -13,7 +13,8 @@ Overlay para Windows que desenha um relógio, métricas do computador e o clima 
   - **Processador**: uso, número de núcleos e histórico.
   - **Memória RAM**: uso, quantidade usada/total e histórico.
   - **GPU**: uso total estimado e histórico.
-  - **Rede**: velocidade total, download/upload e histórico.
+  - **Rede**: download e upload separados, velocidade total e dois gráficos.
+- Painel de sistema abaixo do clima, com letras brancas: nome do computador, tempo ligado, nome da rede, IP interno e até três unidades de disco com percentual usado, espaço e gráfico de ocupação.
 - Widget de clima no canto superior direito, com ícone (sol, lua, nuvens, chuva, neve, neblina ou trovoada), temperatura atual e mínima/máxima do dia.
 - Previsão de **7 dias** com dia, condição, mínima e máxima, disponível em **Clima → Previsão de 7 dias...**.
 - Fundos selecionáveis pela bandeja:
@@ -186,6 +187,8 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 | `CpuSampler.cs` | Amostragem de CPU via `GetSystemTimes`. |
 | `MemorySampler.cs` | Amostragem de RAM via `GlobalMemoryStatusEx`. |
 | `GpuSampler.cs` | Amostragem de uso da GPU via contadores `GPU Engine`. |
+| `SystemInfoSampler.cs` | Nome do computador, uptime, rede/IP e uso dos discos. |
+| `DriveIoSampler.cs` | Leitura/gravação dos discos via contadores `LogicalDisk`. |
 | `NetworkSampler.cs` | Amostragem de rede via `NetworkInterface`. |
 | `HourlySpeaker.cs` | Anúncio da hora via SAPI. |
 | `StartupRegistration.cs` | Ativação da inicialização automática com o Windows (registro do usuário). |

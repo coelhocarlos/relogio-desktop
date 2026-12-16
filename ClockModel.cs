@@ -21,16 +21,21 @@ internal sealed class ClockModel : IDisposable
     private readonly MemorySampler _memory = new();
     private readonly GpuSampler _gpu = new();
     private readonly NetworkSampler _network = new();
+    private readonly SystemInfoSampler _system = new();
+    private readonly DriveIoSampler _driveIo = new();
     private readonly WeatherService _weatherService = new();
     private readonly HourlySpeaker _speaker = new();
     private readonly List<float> _cpuHistory = new(HistorySize);
     private readonly List<float> _ramHistory = new(HistorySize);
     private readonly List<float> _gpuHistory = new(HistorySize);
     private readonly List<double> _networkHistory = new(HistorySize);
+    private readonly List<double> _downloadHistory = new(HistorySize);
+    private readonly List<double> _uploadHistory = new(HistorySize);
     private readonly CancellationTokenSource _lifetime = new();
 
     private CancellationTokenSource? _weatherRequest;
     private WeatherLocation? _weatherLocation;
+    private int _tickCount;
     private bool _disposed;
 
     public ClockModel(AppSettings settings, Control dispatcher)
@@ -44,6 +49,9 @@ internal sealed class ClockModel : IDisposable
         _ramHistory.Add(0f);
         _gpuHistory.Add(0f);
         _networkHistory.Add(0d);
+        _downloadHistory.Add(0d);
+        _uploadHistory.Add(0d);
+        _system.Refresh();
 
         _timer = new Timer { Interval = 1000 };
         _timer.Tick += (_, _) => Update();
@@ -70,9 +78,24 @@ internal sealed class ClockModel : IDisposable
 
     public IReadOnlyList<double> NetworkHistory => _networkHistory;
 
+    public IReadOnlyList<double> DownloadHistory => _downloadHistory;
+
+    public IReadOnlyList<double> UploadHistory => _uploadHistory;
+
     public MemorySample Memory { get; private set; }
 
     public NetworkSample Network { get; private set; }
+
+    public string ComputerName => _system.ComputerName;
+
+    public TimeSpan Uptime => _system.Uptime;
+
+    public NetworkIdentity NetworkIdentity => _system.Network;
+
+    public IReadOnlyList<DriveUsage> Drives => _system.Drives;
+
+    public IReadOnlyDictionary<string, DriveIoRate> DriveIo { get; private set; } =
+        new Dictionary<string, DriveIoRate>(StringComparer.OrdinalIgnoreCase);
 
     public WeatherInfo? Weather { get; private set; }
 
@@ -168,6 +191,15 @@ internal sealed class ClockModel : IDisposable
 
         Network = _network.Sample();
         AddHistory(_networkHistory, Network.BytesPerSecond);
+        AddHistory(_downloadHistory, Network.DownloadBytesPerSecond);
+        AddHistory(_uploadHistory, Network.UploadBytesPerSecond);
+
+        if (_tickCount++ % 5 == 0)
+        {
+            _system.Refresh();
+        }
+
+        DriveIo = _driveIo.Sample();
 
         _speaker.Check(Now);
         Updated?.Invoke(this, EventArgs.Empty);
@@ -348,6 +380,7 @@ internal sealed class ClockModel : IDisposable
         _weatherRequest = null;
         _lifetime.Dispose();
         _gpu.Dispose();
+        _driveIo.Dispose();
         _speaker.Dispose();
     }
 }

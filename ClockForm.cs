@@ -57,6 +57,9 @@ internal sealed class ClockForm : Form
     private Font? _weatherTempFont;
     private Font? _weatherCityFont;
     private Font? _weatherSmallFont;
+    private Font? _systemTitleFont;
+    private Font? _systemLabelFont;
+    private Font? _systemDriveFont;
 
     public ClockForm(Screen screen, ClockModel model, AppSettings settings)
     {
@@ -348,6 +351,7 @@ internal sealed class ClockForm : Form
         {
             DrawClock(g);
             DrawWeather(g);
+            DrawSystemPanel(g);
             DrawMetricsCard(g);
         }
         catch (Exception ex)
@@ -386,6 +390,9 @@ internal sealed class ClockForm : Form
         _weatherTempFont = CreateFont("Segoe UI Light", 36f * scale, FontStyle.Regular);
         _weatherCityFont = CreateFont("Segoe UI Semibold", 13f * scale, FontStyle.Regular);
         _weatherSmallFont = CreateFont("Segoe UI", 11f * scale, FontStyle.Regular);
+        _systemTitleFont = CreateFont("Segoe UI Semibold", 15f * scale, FontStyle.Regular);
+        _systemLabelFont = CreateFont("Segoe UI", 13f * scale, FontStyle.Regular);
+        _systemDriveFont = CreateFont("Segoe UI Semibold", 12f * scale, FontStyle.Regular);
     }
 
     private static Font CreateFont(string family, float pixelSize, FontStyle style)
@@ -1052,6 +1059,175 @@ internal sealed class ClockForm : Form
         }
     }
 
+    private void DrawSystemPanel(Graphics g)
+    {
+        if (_systemTitleFont is null || _systemLabelFont is null || _systemDriveFont is null ||
+            _smallFont is null)
+        {
+            return;
+        }
+
+        // Painel abaixo do widget do clima, alinhado à mesma margem direita.
+        float scale = _fontScale;
+        float width = ClientSize.Width;
+        float height = ClientSize.Height;
+
+        float cardWidth = 340f * scale;
+        float cardX = width - cardWidth - 28f * scale;
+        float cardY = 154f * scale;
+        float cardHeight = 250f * scale;
+
+        if (cardX < 20f * scale || cardY + cardHeight > height * 0.76f)
+        {
+            return;
+        }
+
+        var bounds = new RectangleF(cardX, cardY, cardWidth, cardHeight);
+        int driveCount = Math.Min(3, _model.Drives.Count);
+        float rowHeight = 18f * scale;
+        float neededHeight = 132f * scale + driveCount * 40f * scale;
+
+        using (GraphicsPath path = CreateRoundedRectangle(bounds, 16f * scale))
+        {
+            using var brush = new LinearGradientBrush(
+                bounds,
+                Color.FromArgb(220, 17, 30, 53),
+                Color.FromArgb(220, 9, 18, 34),
+                90f);
+            g.FillPath(brush, path);
+
+            using var border = new Pen(Color.FromArgb(44, 148, 163, 184), Math.Max(1f, 1f * scale));
+            g.DrawPath(border, path);
+        }
+
+        float x = cardX + 16f * scale;
+        float y = cardY + 12f * scale;
+        float textWidth = cardWidth - 32f * scale;
+        Color white = Color.FromArgb(248, 250, 252);
+        Color muted = Color.FromArgb(178, 190, 204);
+
+        using (var titleBrush = new SolidBrush(white))
+        {
+            g.DrawString("SISTEMA", _systemTitleFont, titleBrush, x, y, Typographic);
+        }
+
+        y += 22f * scale;
+
+        using (var labelBrush = new SolidBrush(muted))
+        {
+            g.DrawString("Computador", _smallFont, labelBrush, x, y, Typographic);
+        }
+
+        using (var whiteBrush = new SolidBrush(white))
+        {
+            g.DrawString(
+                _model.ComputerName,
+                _systemLabelFont,
+                whiteBrush,
+                new RectangleF(x + 90f * scale, y - 2f * scale, textWidth - 90f * scale, rowHeight),
+                Ellipsis);
+        }
+
+        y += rowHeight;
+
+        using (var labelBrush = new SolidBrush(muted))
+        {
+            g.DrawString("Ligado há", _smallFont, labelBrush, x, y, Typographic);
+        }
+
+        TimeSpan uptime = _model.Uptime;
+        string uptimeText = uptime.TotalDays >= 1
+            ? $"{(int)uptime.TotalDays}d {uptime.Hours:00}h {uptime.Minutes:00}m"
+            : $"{uptime.Hours:00}h {uptime.Minutes:00}m {uptime.Seconds:00}s";
+
+        using (var whiteBrush = new SolidBrush(white))
+        {
+            g.DrawString(uptimeText, _systemLabelFont, whiteBrush, x + 90f * scale, y - 2f * scale, Typographic);
+        }
+
+        y += rowHeight;
+
+        NetworkIdentity network = _model.NetworkIdentity;
+
+        using (var labelBrush = new SolidBrush(muted))
+        {
+            g.DrawString("Rede", _smallFont, labelBrush, x, y, Typographic);
+            g.DrawString("IP interno", _smallFont, labelBrush, x, y + rowHeight, Typographic);
+        }
+
+        using (var whiteBrush = new SolidBrush(white))
+        {
+            g.DrawString(
+                string.IsNullOrWhiteSpace(network.Name) ? "—" : network.Name,
+                _systemLabelFont,
+                whiteBrush,
+                new RectangleF(x + 90f * scale, y - 2f * scale, textWidth - 90f * scale, rowHeight),
+                Ellipsis);
+
+            g.DrawString(
+                string.IsNullOrWhiteSpace(network.Address) ? "—" : network.Address,
+                _systemLabelFont,
+                whiteBrush,
+                x + 90f * scale,
+                y + rowHeight - 2f * scale,
+                Typographic);
+        }
+
+        y += rowHeight * 2f + 6f * scale;
+
+        using (var linePen = new Pen(Color.FromArgb(40, 148, 163, 184), 1f))
+        {
+            g.DrawLine(linePen, x, y, cardX + cardWidth - 16f * scale, y);
+        }
+
+        y += 8f * scale;
+
+        foreach (DriveUsage drive in _model.Drives.Take(3))
+        {
+            double usedGb = drive.UsedBytes / 1024d / 1024d / 1024d;
+            double totalGb = drive.TotalBytes / 1024d / 1024d / 1024d;
+            _model.DriveIo.TryGetValue(drive.Root.TrimEnd(':'), out DriveIoRate rate);
+
+            string io = $"L {FormatRate(rate.ReadBytesPerSecond)}  ·  E {FormatRate(rate.WriteBytesPerSecond)}";
+
+            using (var whiteBrush = new SolidBrush(white))
+            {
+                g.DrawString(
+                    $"{drive.Label} ({drive.Root})  {Math.Round(drive.PercentUsed):0}%",
+                    _systemDriveFont,
+                    whiteBrush,
+                    x,
+                    y,
+                    Typographic);
+
+                g.DrawString(
+                    $"{usedGb:0.0} / {totalGb:0.0} GB   {io}",
+                    _smallFont,
+                    new SolidBrush(muted),
+                    x,
+                    y + 15f * scale,
+                    Typographic);
+            }
+
+            float barY = y + 31f * scale;
+            var barBounds = new RectangleF(x, barY, textWidth, 5f * scale);
+
+            using (var backBrush = new SolidBrush(Color.FromArgb(40, 148, 163, 184)))
+            {
+                g.FillRectangle(backBrush, barBounds);
+            }
+
+            Color driveColor = GetLoadColor((float)Math.Clamp(drive.PercentUsed, 0d, 100d));
+
+            using (var fillBrush = new SolidBrush(Color.FromArgb(230, driveColor)))
+            {
+                g.FillRectangle(fillBrush, new RectangleF(x, barY, textWidth * (float)(drive.PercentUsed / 100d), 5f * scale));
+            }
+
+            y += 40f * scale;
+        }
+    }
+
     private static void DrawWeatherIcon(Graphics g, RectangleF bounds, int code, bool isDay)
     {
         float size = Math.Min(bounds.Width, bounds.Height);
@@ -1285,17 +1461,11 @@ internal sealed class ClockForm : Form
         Color gpuColor = GetLoadColor(Math.Clamp(_model.CurrentGpu, 0f, 100f));
         Color networkColor = AccentColor;
 
-        (string networkValue, string networkUnit) = FormatRate(_model.CurrentNetwork);
-        (string downValue, string downUnit) = FormatRate(_model.Network.DownloadBytesPerSecond);
-        (string upValue, string upUnit) = FormatRate(_model.Network.UploadBytesPerSecond);
-
         string ramDetail = string.Format(
             PtBr,
             "{0:0.0} de {1:0.0} GB",
             _model.Memory.UsedBytes / 1024d / 1024d / 1024d,
             _model.Memory.TotalBytes / 1024d / 1024d / 1024d);
-
-        string networkDetail = $"↓ {downValue} {downUnit}   ↑ {upValue} {upUnit}";
 
         double networkMax = GetNetworkGraphMax();
 
@@ -1362,20 +1532,60 @@ internal sealed class ClockForm : Form
                     break;
 
                 default:
-                    DrawMetricSection(
-                        g,
-                        bounds,
-                        "REDE",
-                        networkValue,
-                        networkUnit,
-                        networkDetail,
-                        networkColor,
-                        _model.NetworkHistory.Count,
-                        index => _model.NetworkHistory[index],
-                        networkMax);
+                    DrawNetworkSection(g, bounds, networkMax);
                     break;
             }
         }
+    }
+
+    private void DrawNetworkSection(Graphics g, RectangleF bounds, double graphMax)
+    {
+        if (_cardLabelFont is null || _valueFont is null || _valueUnitFont is null || _smallFont is null)
+        {
+            return;
+        }
+
+        float scale = _fontScale;
+        Color downloadColor = AccentColor;
+        Color uploadColor = Color.FromArgb(244, 114, 182);
+
+        using (var labelBrush = new SolidBrush(Color.FromArgb(190, 142, 163, 196)))
+        {
+            g.DrawString("REDE", _cardLabelFont, labelBrush, bounds.X, bounds.Top, Typographic);
+        }
+
+        (string download, string downloadUnit) = FormatRate(_model.Network.DownloadBytesPerSecond);
+        (string upload, string uploadUnit) = FormatRate(_model.Network.UploadBytesPerSecond);
+
+        float half = bounds.Width * 0.5f;
+
+        using (var downBrush = new SolidBrush(downloadColor))
+        {
+            g.DrawString($"↓ {download}", _valueFont, downBrush, bounds.X, bounds.Top + bounds.Height * 0.18f, Typographic);
+            g.DrawString(downloadUnit, _valueUnitFont, downBrush, bounds.X + half * 0.62f, bounds.Top + bounds.Height * 0.36f, Typographic);
+        }
+
+        using (var upBrush = new SolidBrush(uploadColor))
+        {
+            g.DrawString($"↑ {upload}", _valueFont, upBrush, bounds.X + half, bounds.Top + bounds.Height * 0.18f, Typographic);
+            g.DrawString(uploadUnit, _valueUnitFont, upBrush, bounds.X + half + half * 0.62f, bounds.Top + bounds.Height * 0.36f, Typographic);
+        }
+
+        string detail = $"Total {FormatRate(_model.CurrentNetwork).Value} {FormatRate(_model.CurrentNetwork).Unit}";
+
+        using (var detailBrush = new SolidBrush(Color.FromArgb(190, 100, 116, 139)))
+        {
+            g.DrawString(detail, _smallFont, detailBrush, bounds.X, bounds.Top + bounds.Height * 0.55f, Typographic);
+        }
+
+        var graphBounds = new RectangleF(
+            bounds.X,
+            bounds.Top + bounds.Height * 0.68f,
+            Math.Max(1f, bounds.Width),
+            Math.Max(6f, bounds.Height * 0.27f));
+
+        DrawSparkline(g, graphBounds, _model.DownloadHistory.Count, index => _model.DownloadHistory[index], graphMax, downloadColor);
+        DrawSparkline(g, graphBounds, _model.UploadHistory.Count, index => _model.UploadHistory[index], graphMax, uploadColor);
     }
 
     private void DrawMetricSection(
@@ -1643,6 +1853,9 @@ internal sealed class ClockForm : Form
         _weatherTempFont?.Dispose();
         _weatherCityFont?.Dispose();
         _weatherSmallFont?.Dispose();
+        _systemTitleFont?.Dispose();
+        _systemLabelFont?.Dispose();
+        _systemDriveFont?.Dispose();
 
         _timeFont = null;
         _secondsFont = null;
@@ -1655,6 +1868,9 @@ internal sealed class ClockForm : Form
         _weatherTempFont = null;
         _weatherCityFont = null;
         _weatherSmallFont = null;
+        _systemTitleFont = null;
+        _systemLabelFont = null;
+        _systemDriveFont = null;
 
         _fontScale = -1f;
     }
