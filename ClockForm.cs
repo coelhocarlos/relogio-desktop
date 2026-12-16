@@ -1275,13 +1275,14 @@ internal sealed class ClockForm : Form
         }
 
         float padding = cardHeight * 0.14f;
-        float sectionGap = 22f * scale;
-        float sectionWidth = (cardWidth - padding * 2f - sectionGap * 2f) / 3f;
+        float sectionGap = 18f * scale;
+        float sectionWidth = (cardWidth - padding * 2f - sectionGap * 3f) / 4f;
         float contentTop = cardY + padding * 0.72f;
         float contentHeight = cardHeight - padding * 1.44f;
 
         Color cpuColor = GetLoadColor(Math.Clamp(_model.CurrentCpu, 0f, 100f));
         Color ramColor = GetLoadColor(Math.Clamp(_model.CurrentRam, 0f, 100f));
+        Color gpuColor = GetLoadColor(Math.Clamp(_model.CurrentGpu, 0f, 100f));
         Color networkColor = AccentColor;
 
         (string networkValue, string networkUnit) = FormatRate(_model.CurrentNetwork);
@@ -1298,7 +1299,7 @@ internal sealed class ClockForm : Form
 
         double networkMax = GetNetworkGraphMax();
 
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
         {
             float sectionX = cardX + padding + sectionWidth * i + sectionGap * i;
             var bounds = new RectangleF(sectionX, contentTop, sectionWidth, contentHeight);
@@ -1343,6 +1344,20 @@ internal sealed class ClockForm : Form
                         ramColor,
                         _model.RamHistory.Count,
                         index => _model.RamHistory[index],
+                        100d);
+                    break;
+
+                case 2:
+                    DrawMetricSection(
+                        g,
+                        bounds,
+                        "GPU",
+                        Math.Round(_model.CurrentGpu, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture),
+                        "%",
+                        "Uso total",
+                        gpuColor,
+                        _model.GpuHistory.Count,
+                        index => _model.GpuHistory[index],
                         100d);
                     break;
 

@@ -16,11 +16,15 @@
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
 
-    <Version>1.1.1</Version>
+    <Version>1.2.0</Version>
     <Product>Relógio da Área de Trabalho</Product>
     <AssemblyTitle>Relógio da Área de Trabalho</AssemblyTitle>
-    <Description>Relógio com anúncio de voz, CPU, memória, rede, clima e fundos personalizados para a área de trabalho do Windows.</Description>
+    <Description>Relógio com anúncio de voz, CPU, memória, GPU, rede, clima e fundos personalizados para a área de trabalho do Windows.</Description>
     <Copyright>Copyright © 2026</Copyright>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Diagnostics.PerformanceCounter" Version="8.0.1" />
+  </ItemGroup>
 
 </Project>

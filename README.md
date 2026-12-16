@@ -1,13 +1,18 @@
 # Relógio da Área de Trabalho
 
+[![Compilar](https://github.com/coelhocarlos/relogio-desktop/actions/workflows/build.yml/badge.svg)](https://github.com/coelhocarlos/relogio-desktop/actions/workflows/build.yml)
+
 Overlay para Windows que desenha um relógio, métricas do computador e o clima **atrás dos ícones da área de trabalho**, em todos os monitores. Fica visível apenas quando a área de trabalho está à mostra, não recebe cliques e não rouba o foco.
+
+<img src="docs/screenshot.png" alt="Captura de tela do relógio da área de trabalho" width="100%">
 
 ## Recursos
 
 - Relógio grande com horas, minutos, segundos e data em português.
-- Cartão com três seções em tempo real, cada uma com valor, detalhe e gráfico dos últimos 90 segundos:
+- Cartão com quatro seções em tempo real, cada uma com valor, detalhe e gráfico dos últimos 90 segundos:
   - **Processador**: uso, número de núcleos e histórico.
   - **Memória RAM**: uso, quantidade usada/total e histórico.
+  - **GPU**: uso total estimado e histórico.
   - **Rede**: velocidade total, download/upload e histórico.
 - Widget de clima no canto superior direito, com ícone (sol, lua, nuvens, chuva, neve, neblina ou trovoada), temperatura atual e mínima/máxima do dia.
 - Fundos selecionáveis pela bandeja:
@@ -26,6 +31,7 @@ Overlay para Windows que desenha um relógio, métricas do computador e o clima 
 
 - Windows 10 ou 11.
 - .NET 8 (Windows Desktop Runtime) instalado.
+- Contadores de desempenho do Windows habilitados para leitura da GPU (padrão no Windows 10/11).
 - Voz de português no Windows para o anúncio da hora (por exemplo, "Microsoft Maria Desktop - Portuguese (Brazil)").
 - Conexão com a internet para o clima (opcional; o restante funciona offline).
 
@@ -140,7 +146,7 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 - O formulário é acoplado como janela filha do `WorkerW` do Explorer (a camada do papel de parede), usando `SetParent` e estilos `WS_CHILD`, `WS_EX_TRANSPARENT`, `WS_EX_TOOLWINDOW` e `WS_EX_NOACTIVATE`.
 - Cada monitor recebe uma janela própria, posicionada em coordenadas de tela convertidas para o cliente do `WorkerW`.
 - O uso de CPU é calculado por `GetSystemTimes`, comparando os tempos de ocioso/kernel/usuário entre amostras de 1 segundo.
-- A memória usa `GlobalMemoryStatusEx`; a rede soma os contadores `GetIPStatistics` dos adaptadores ativos e calcula a diferença por segundo.
+- A memória usa `GlobalMemoryStatusEx`; a GPU usa os contadores de desempenho `GPU Engine` (categoria `Utilization Percentage`) como estimativa do uso total; a rede soma os contadores `GetIPStatistics` dos adaptadores ativos e calcula a diferença por segundo.
 - O papel de parede por monitor é lido pela interface COM `IDesktopWallpaper`; o estilo vem do registro do Windows. A leitura é feita fora do `WM_PAINT`, porque chamadas COM não podem ser feitas durante o processamento síncrono de entrada.
 - O vídeo usa `MediaPlayer` do WPF em um thread STA dedicado, renderiza cada quadro com `RenderTargetBitmap` e copia os pixels para um `Bitmap` GDI+ desenhado pelo WinForms.
 - O clima usa `HttpClient` com tempo limite de 15 segundos e atualização a cada 20 minutos.
@@ -165,7 +171,7 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 | --- | --- |
 | `Program.cs` | Instância única, inicialização e log global de erros. |
 | `TrayApplicationContext.cs` | Ciclo de vida, bandeja, menus de fundo/clima/inicialização e sincronização dos monitores. |
-| `ClockModel.cs` | Hora, CPU, RAM, rede, clima e anúncio compartilhados entre os monitores. |
+| `ClockModel.cs` | Hora, CPU, RAM, GPU, rede, clima e anúncio compartilhados entre os monitores. |
 | `ClockForm.cs` | Desenho do relógio, fundo, clima e cartão de métricas. |
 | `AppSettings.cs` | Leitura/gravação de `config.json`. |
 | `DesktopHost.cs` | Descoberta do `WorkerW` e acoplamento ao papel de parede. |
@@ -176,7 +182,16 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 | `NativeMethods.cs` | Declarações P/Invoke (janelas e memória). |
 | `CpuSampler.cs` | Amostragem de CPU via `GetSystemTimes`. |
 | `MemorySampler.cs` | Amostragem de RAM via `GlobalMemoryStatusEx`. |
+| `GpuSampler.cs` | Amostragem de uso da GPU via contadores `GPU Engine`. |
 | `NetworkSampler.cs` | Amostragem de rede via `NetworkInterface`. |
 | `HourlySpeaker.cs` | Anúncio da hora via SAPI. |
 | `StartupRegistration.cs` | Ativação da inicialização automática com o Windows (registro do usuário). |
 | `AppLog.cs` | Registro de erros em disco. |
+
+## Licença
+
+Distribuído sob a licença MIT. Consulte [LICENSE](LICENSE) para os termos completos.
+
+## Compilação automática
+
+O workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) compila e publica o aplicativo a cada envio para a branch `main`. O executável fica disponível como artefato `relogio-desktop-win-x64` na aba **Actions** do GitHub.

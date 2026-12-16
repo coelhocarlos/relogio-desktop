@@ -19,11 +19,13 @@ internal sealed class ClockModel : IDisposable
     private readonly Timer _weatherTimer;
     private readonly CpuSampler _cpu = new();
     private readonly MemorySampler _memory = new();
+    private readonly GpuSampler _gpu = new();
     private readonly NetworkSampler _network = new();
     private readonly WeatherService _weatherService = new();
     private readonly HourlySpeaker _speaker = new();
     private readonly List<float> _cpuHistory = new(HistorySize);
     private readonly List<float> _ramHistory = new(HistorySize);
+    private readonly List<float> _gpuHistory = new(HistorySize);
     private readonly List<double> _networkHistory = new(HistorySize);
     private readonly CancellationTokenSource _lifetime = new();
 
@@ -40,6 +42,7 @@ internal sealed class ClockModel : IDisposable
         Now = DateTime.Now;
         _cpuHistory.Add(0f);
         _ramHistory.Add(0f);
+        _gpuHistory.Add(0f);
         _networkHistory.Add(0d);
 
         _timer = new Timer { Interval = 1000 };
@@ -55,11 +58,15 @@ internal sealed class ClockModel : IDisposable
 
     public float CurrentRam => _ramHistory.Count > 0 ? _ramHistory[^1] : 0f;
 
+    public float CurrentGpu => _gpuHistory.Count > 0 ? _gpuHistory[^1] : 0f;
+
     public double CurrentNetwork => _networkHistory.Count > 0 ? _networkHistory[^1] : 0d;
 
     public IReadOnlyList<float> CpuHistory => _cpuHistory;
 
     public IReadOnlyList<float> RamHistory => _ramHistory;
+
+    public IReadOnlyList<float> GpuHistory => _gpuHistory;
 
     public IReadOnlyList<double> NetworkHistory => _networkHistory;
 
@@ -155,6 +162,9 @@ internal sealed class ClockModel : IDisposable
 
         Memory = _memory.Sample();
         AddHistory(_ramHistory, Memory.Percent);
+
+        float gpu = _gpu.Sample();
+        AddHistory(_gpuHistory, gpu);
 
         Network = _network.Sample();
         AddHistory(_networkHistory, Network.BytesPerSecond);
@@ -337,6 +347,7 @@ internal sealed class ClockModel : IDisposable
         _weatherRequest?.Dispose();
         _weatherRequest = null;
         _lifetime.Dispose();
+        _gpu.Dispose();
         _speaker.Dispose();
     }
 }
