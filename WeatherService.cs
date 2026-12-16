@@ -38,6 +38,14 @@ internal sealed class WeatherLocation
     }
 }
 
+internal sealed class WeatherDay
+{
+    public DateTime Date { get; init; }
+    public double Min { get; init; }
+    public double Max { get; init; }
+    public int Code { get; init; }
+}
+
 internal sealed class WeatherInfo
 {
     public double Temperature { get; init; }
@@ -47,6 +55,7 @@ internal sealed class WeatherInfo
     public bool IsDay { get; init; }
     public string City { get; init; } = "";
     public DateTime UpdatedAt { get; init; }
+    public IReadOnlyList<WeatherDay> Days { get; init; } = Array.Empty<WeatherDay>();
 }
 
 internal sealed class WeatherService
@@ -131,8 +140,8 @@ internal sealed class WeatherService
         string url = "https://api.open-meteo.com/v1/forecast" +
                      $"?latitude={latitude}&longitude={longitude}" +
                      "&current=temperature_2m,weather_code,is_day" +
-                     "&daily=temperature_2m_max,temperature_2m_min" +
-                     "&timezone=auto&forecast_days=1";
+                     "&daily=temperature_2m_max,temperature_2m_min,weather_code" +
+                     "&timezone=auto&forecast_days=7";
 
         string json = await Http.GetStringAsync(url, cancellationToken).ConfigureAwait(false);
         using JsonDocument document = JsonDocument.Parse(json);
@@ -155,6 +164,8 @@ internal sealed class WeatherService
             min = GetFirstDouble(daily, "temperature_2m_min") ?? temperature;
         }
 
+        IReadOnlyList<WeatherDay> days = ReadDays(daily);
+
         return new WeatherInfo
         {
             Temperature = temperature,
@@ -163,8 +174,97 @@ internal sealed class WeatherService
             Code = code,
             IsDay = isDay,
             City = location.DisplayName,
-            UpdatedAt = DateTime.Now
+            UpdatedAt = DateTime.Now,
+            Days = days
         };
+    }
+
+    private static IReadOnlyList<WeatherDay> ReadDays(JsonElement daily)
+    {
+        if (!daily.TryGetProperty("time", out JsonElement dates) ||
+            dates.ValueKind != JsonValueKind.Array)
+        {
+            return Array.Empty<WeatherDay>();
+        }
+
+        List<WeatherDay> days = new();
+        double[]? minimums = ReadDoubles(daily, "temperature_2m_min");
+        double[]? maximums = ReadDoubles(daily, "temperature_2m_max");
+        int[]? codes = ReadInts(daily, "weather_code");
+
+        int count = Math.Min(
+            dates.GetArrayLength(),
+            Math.Min(minimums?.Length ?? 0, Math.Min(maximums?.Length ?? 0, codes?.Length ?? 0)));
+
+        for (int i = 0; i < count; i++)
+        {
+            JsonElement dateValue = dates[i];
+
+            if (dateValue.ValueKind != JsonValueKind.String ||
+                !DateTime.TryParse(dateValue.GetString(), CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out DateTime date))
+            {
+                continue;
+            }
+
+            days.Add(new WeatherDay
+            {
+                Date = date,
+                Min = minimums![i],
+                Max = maximums![i],
+                Code = codes![i]
+            });
+        }
+
+        return days;
+    }
+
+    private static double[]? ReadDoubles(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out JsonElement property) ||
+            property.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var values = new double[property.GetArrayLength()];
+        int index = 0;
+
+        foreach (JsonElement item in property.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetDouble(out values[index]))
+            {
+                return null;
+            }
+
+            index++;
+        }
+
+        return values;
+    }
+
+    private static int[]? ReadInts(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out JsonElement property) ||
+            property.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var values = new int[property.GetArrayLength()];
+        int index = 0;
+
+        foreach (JsonElement item in property.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt32(out values[index]))
+            {
+                return null;
+            }
+
+            index++;
+        }
+
+        return values;
     }
 
     private static async Task<WeatherLocation?> TryIpWhoIsAsync(CancellationToken cancellationToken)

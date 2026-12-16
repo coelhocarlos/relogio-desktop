@@ -15,6 +15,7 @@ Overlay para Windows que desenha um relógio, métricas do computador e o clima 
   - **GPU**: uso total estimado e histórico.
   - **Rede**: velocidade total, download/upload e histórico.
 - Widget de clima no canto superior direito, com ícone (sol, lua, nuvens, chuva, neve, neblina ou trovoada), temperatura atual e mínima/máxima do dia.
+- Previsão de **7 dias** com dia, condição, mínima e máxima, disponível em **Clima → Previsão de 7 dias...**.
 - Fundos selecionáveis pela bandeja:
   - **Gradiente** (visual original).
   - **Papel de parede do Windows** (inclusive por monitor).
@@ -68,7 +69,8 @@ O aplicativo inicia minimizado, apenas com o ícone na bandeja do sistema.
   - **Vídeo personalizado...**: escolhe um vídeo que fica em repetição, sem áudio. Se o formato não for suportado pelo Windows, o aplicativo avisa e mantém o fundo gradiente.
   - **Remover fundo personalizado**: descarta a imagem/vídeo escolhido e volta a exibir o papel de parede do Windows.
 - **Clima**:
-  - **Atualizar agora**: busca novamente as condições atuais.
+  - **Previsão de 7 dias...**: abre uma janela com a previsão diária da cidade atual.
+  - **Atualizar agora**: busca novamente as condições atuais e a previsão.
   - **Definir cidade...**: pesquisa pelo nome e define a cidade manualmente.
   - **Usar localização automática**: estima a cidade pelo IP público.
 - **Falar a hora agora**: reproduz o anúncio na hora, para testar a voz sem esperar a próxima hora cheia.
@@ -85,7 +87,7 @@ O clima usa os serviços gratuitos [Open-Meteo](https://open-meteo.com/) (previs
 - Nenhuma conta ou chave de API é necessária.
 - Apenas latitude/longitude e o nome da cidade são enviados ao Open-Meteo.
 - A localização automática pode errar a cidade; use **Clima → Definir cidade...** para corrigir.
-- O clima é atualizado a cada 20 minutos e também ao abrir o aplicativo.
+- O clima e a previsão de 7 dias são atualizados a cada 20 minutos e também ao abrir o aplicativo.
 - Sem internet, o widget mantém a última informação obtida e o restante do aplicativo continua funcionando.
 
 ## Fundo em vídeo: desempenho
@@ -178,7 +180,8 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 | `DesktopWallpaper.cs` | Leitura do papel de parede por monitor e estilo do Windows. |
 | `VideoBackground.cs` | Reprodução/renderização do vídeo de fundo via WPF. |
 | `CityDialog.cs` | Diálogo de pesquisa e escolha da cidade do clima. |
-| `WeatherService.cs` | Geocodificação, localização por IP e previsão Open-Meteo. |
+| `WeatherService.cs` | Geocodificação, localização por IP, clima atual e previsão Open-Meteo. |
+| `ForecastDialog.cs` | Janela com a previsão diária de 7 dias. |
 | `NativeMethods.cs` | Declarações P/Invoke (janelas e memória). |
 | `CpuSampler.cs` | Amostragem de CPU via `GetSystemTimes`. |
 | `MemorySampler.cs` | Amostragem de RAM via `GlobalMemoryStatusEx`. |

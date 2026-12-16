@@ -83,6 +83,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
             Enabled = false
         };
 
+        var forecastItem = new ToolStripMenuItem("Previsão de 7 dias...");
+        forecastItem.Click += (_, _) => ShowForecast();
+
         var refreshWeatherItem = new ToolStripMenuItem("Atualizar agora");
         refreshWeatherItem.Click += (_, _) => RefreshWeather();
 
@@ -94,6 +97,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         weatherMenu.DropDownItems.Add(_cityInfoItem);
         weatherMenu.DropDownItems.Add(new ToolStripSeparator());
+        weatherMenu.DropDownItems.Add(forecastItem);
         weatherMenu.DropDownItems.Add(refreshWeatherItem);
         weatherMenu.DropDownItems.Add(chooseCityItem);
         weatherMenu.DropDownItems.Add(_autoLocationItem);
@@ -374,6 +378,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             clock.ApplySettings();
         }
+    }
+
+    private void ShowForecast()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+
+        using var dialog = new ForecastDialog(_model);
+        dialog.ShowDialog();
     }
 
     private void RefreshWeather()
