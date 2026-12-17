@@ -184,6 +184,14 @@ internal sealed class ClockForm : Form
         Invalidate();
     }
 
+    public void RefreshDisplay()
+    {
+        if (!IsDisposed)
+        {
+            Invalidate();
+        }
+    }
+
     /// <summary>
     /// Recarrega o papel de parede quando o Windows troca a imagem.
     /// </summary>
@@ -349,10 +357,25 @@ internal sealed class ClockForm : Form
 
         try
         {
-            DrawClock(g);
-            DrawWeather(g);
-            DrawSystemPanel(g);
-            DrawMetricsCard(g);
+            if (_settings.ShowClock)
+            {
+                DrawClock(g);
+            }
+
+            if (_settings.ShowWeather)
+            {
+                DrawWeather(g);
+            }
+
+            if (_settings.ShowSystem)
+            {
+                DrawSystemPanel(g);
+            }
+
+            if (_settings.ShowMetrics)
+            {
+                DrawMetricsCard(g);
+            }
         }
         catch (Exception ex)
         {
@@ -1082,24 +1105,7 @@ internal sealed class ClockForm : Form
             return;
         }
 
-        var bounds = new RectangleF(cardX, cardY, cardWidth, cardHeight);
-        int driveCount = Math.Min(3, _model.Drives.Count);
         float rowHeight = 18f * scale;
-        float neededHeight = 132f * scale + driveCount * 40f * scale;
-
-        using (GraphicsPath path = CreateRoundedRectangle(bounds, 16f * scale))
-        {
-            using var brush = new LinearGradientBrush(
-                bounds,
-                Color.FromArgb(220, 17, 30, 53),
-                Color.FromArgb(220, 9, 18, 34),
-                90f);
-            g.FillPath(brush, path);
-
-            using var border = new Pen(Color.FromArgb(44, 148, 163, 184), Math.Max(1f, 1f * scale));
-            g.DrawPath(border, path);
-        }
-
         float x = cardX + 16f * scale;
         float y = cardY + 12f * scale;
         float textWidth = cardWidth - 32f * scale;

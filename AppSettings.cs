@@ -26,6 +26,14 @@ internal sealed class AppSettings
     public double? WeatherLatitude { get; set; }
     public double? WeatherLongitude { get; set; }
     public string? WeatherCity { get; set; }
+    public bool ShowClock { get; set; } = true;
+    public bool ShowWeather { get; set; } = true;
+    public bool ShowSystem { get; set; } = true;
+    public bool ShowMetrics { get; set; } = true;
+    /// <summary>
+    /// Nome do monitor selecionado (ex.: \\.\DISPLAY1). Nulo/vazio = todos os monitores.
+    /// </summary>
+    public string? SelectedMonitor { get; set; }
 
     [JsonIgnore]
     public bool HasWeatherLocation =>

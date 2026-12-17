@@ -21,6 +21,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _removeBackgroundItem;
     private readonly ToolStripMenuItem _autoLocationItem;
     private readonly ToolStripMenuItem _cityInfoItem;
+    private readonly ToolStripMenuItem _showClockItem;
+    private readonly ToolStripMenuItem _showWeatherItem;
+    private readonly ToolStripMenuItem _showSystemItem;
+    private readonly ToolStripMenuItem _showMetricsItem;
+    private readonly ToolStripMenuItem _monitorMenu;
     private readonly ToolStripMenuItem _startWithWindowsItem;
 
     private bool _exiting;
@@ -103,6 +108,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
         weatherMenu.DropDownItems.Add(_autoLocationItem);
         weatherMenu.DropDownOpening += (_, _) => UpdateMenuState();
 
+        var widgetsMenu = new ToolStripMenuItem("Widgets");
+        _showClockItem = CreateWidgetItem("Relógio", () => _settings.ShowClock, value => _settings.ShowClock = value);
+        _showWeatherItem = CreateWidgetItem("Clima", () => _settings.ShowWeather, value => _settings.ShowWeather = value);
+        _showSystemItem = CreateWidgetItem("Sistema", () => _settings.ShowSystem, value => _settings.ShowSystem = value);
+        _showMetricsItem = CreateWidgetItem("Monitoramento (CPU/RAM/GPU/Rede)", () => _settings.ShowMetrics, value => _settings.ShowMetrics = value);
+        widgetsMenu.DropDownItems.Add(_showClockItem);
+        widgetsMenu.DropDownItems.Add(_showWeatherItem);
+        widgetsMenu.DropDownItems.Add(_showSystemItem);
+        widgetsMenu.DropDownItems.Add(_showMetricsItem);
+        widgetsMenu.DropDownOpening += (_, _) => UpdateMenuState();
+
+        _monitorMenu = new ToolStripMenuItem("Monitor");
+        _monitorMenu.DropDownOpening += (_, _) => BuildMonitorMenu();
+
         _startWithWindowsItem = new ToolStripMenuItem("Iniciar com o Windows");
         _startWithWindowsItem.Click += (_, _) => ToggleStartWithWindows();
 
@@ -116,6 +135,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(backgroundMenu);
         menu.Items.Add(weatherMenu);
+        menu.Items.Add(widgetsMenu);
+        menu.Items.Add(_monitorMenu);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(speakNowItem);
         menu.Items.Add(_startWithWindowsItem);
@@ -157,6 +178,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
         return item;
     }
 
+    private ToolStripMenuItem CreateWidgetItem(string text, Func<bool> get, Action<bool> set)
+    {
+        var item = new ToolStripMenuItem(text);
+        item.Click += (_, _) => ToggleWidget(get, set);
+        return item;
+    }
+
     private void SyncClockForms()
     {
         if (_exiting || _cleanedUp)
@@ -165,11 +193,23 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
 
         Screen[] screens = Screen.AllScreens;
+        var selected = _settings.SelectedMonitor;
+        bool all = string.IsNullOrWhiteSpace(selected);
+
         var wanted = new HashSet<string>(
-            screens.Select(s => s.DeviceName),
+            screens
+                .Where(s => all || string.Equals(s.DeviceName, selected, StringComparison.OrdinalIgnoreCase))
+                .Select(s => s.DeviceName),
             StringComparer.OrdinalIgnoreCase);
 
-        // Remove os relógios de monitores que foram desconectados.
+        // Se o monitor selecionado não existe mais, volta para "Todos".
+        if (!all && wanted.Count == 0)
+        {
+            _settings.SelectedMonitor = null;
+            _settings.Save();
+            wanted = new HashSet<string>(screens.Select(s => s.DeviceName), StringComparer.OrdinalIgnoreCase);
+        }
+
         foreach (var pair in _clocks.Where(p => !wanted.Contains(p.Key)).ToList())
         {
             pair.Value.CloseForExit();
@@ -177,8 +217,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _clocks.Remove(pair.Key);
         }
 
-        // Cria um relógio para cada monitor e reposiciona os existentes.
-        foreach (Screen screen in screens)
+        foreach (Screen screen in screens.Where(s => wanted.Contains(s.DeviceName)))
         {
             if (!_clocks.TryGetValue(screen.DeviceName, out ClockForm? clock) ||
                 clock.IsDisposed)
@@ -215,6 +254,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _cityInfoItem.Text = _settings.HasWeatherLocation
             ? $"Cidade: {_settings.WeatherCity}"
             : "Cidade: automática (pelo IP)";
+
+        _showClockItem.Checked = _settings.ShowClock;
+        _showWeatherItem.Checked = _settings.ShowWeather;
+        _showSystemItem.Checked = _settings.ShowSystem;
+        _showMetricsItem.Checked = _settings.ShowMetrics;
 
         _startWithWindowsItem.Checked = StartupRegistration.IsEnabled();
     }
@@ -378,6 +422,75 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             clock.ApplySettings();
         }
+    }
+
+    private void ToggleWidget(Func<bool> get, Action<bool> set)
+    {
+        if (_exiting)
+        {
+            return;
+        }
+
+        set(!get());
+        _settings.Save();
+        UpdateMenuState();
+
+        foreach (ClockForm clock in _clocks.Values)
+        {
+            clock.RefreshDisplay();
+        }
+    }
+
+    private void BuildMonitorMenu()
+    {
+        _monitorMenu.DropDownItems.Clear();
+
+        string? selected = _settings.SelectedMonitor;
+
+        var allItem = new ToolStripMenuItem("Todos os monitores")
+        {
+            Checked = string.IsNullOrWhiteSpace(selected)
+        };
+        allItem.Click += (_, _) => SelectMonitor(null);
+        _monitorMenu.DropDownItems.Add(allItem);
+
+        if (Screen.AllScreens.Length > 1)
+        {
+            _monitorMenu.DropDownItems.Add(new ToolStripSeparator());
+        }
+
+        for (int i = 0; i < Screen.AllScreens.Length; i++)
+        {
+            Screen screen = Screen.AllScreens[i];
+            string name = $"Monitor {i + 1}{(screen.Primary ? " (principal)" : "")}";
+
+            var item = new ToolStripMenuItem(name)
+            {
+                Checked = string.Equals(selected, screen.DeviceName, StringComparison.OrdinalIgnoreCase)
+            };
+            string deviceName = screen.DeviceName;
+            item.Click += (_, _) => SelectMonitor(deviceName);
+            _monitorMenu.DropDownItems.Add(item);
+        }
+    }
+
+    private void SelectMonitor(string? deviceName)
+    {
+        if (_exiting)
+        {
+            return;
+        }
+
+        _settings.SelectedMonitor = string.IsNullOrWhiteSpace(deviceName) ? null : deviceName;
+        _settings.Save();
+        SyncClockForms();
+        UpdateMenuState();
+
+        string message = string.IsNullOrWhiteSpace(_settings.SelectedMonitor)
+            ? "Relógio ativo em todos os monitores."
+            : "Relógio ativo apenas no monitor selecionado.";
+
+        ShowBalloon("Monitor", message);
     }
 
     private void ShowForecast()

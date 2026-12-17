@@ -16,7 +16,7 @@
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
 
-    <Version>1.4.0</Version>
+    <Version>1.5.0</Version>
     <Product>Relógio da Área de Trabalho</Product>
     <AssemblyTitle>Relógio da Área de Trabalho</AssemblyTitle>
     <Description>Relógio com anúncio de voz, CPU, memória, GPU, rede, clima e fundos personalizados para a área de trabalho do Windows.</Description>

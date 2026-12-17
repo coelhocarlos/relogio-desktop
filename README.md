@@ -2,7 +2,7 @@
 
 [![Compilar](https://github.com/coelhocarlos/relogio-desktop/actions/workflows/build.yml/badge.svg)](https://github.com/coelhocarlos/relogio-desktop/actions/workflows/build.yml)
 
-Overlay para Windows que desenha um relógio, métricas do computador e o clima **atrás dos ícones da área de trabalho**, em todos os monitores. Fica visível apenas quando a área de trabalho está à mostra, não recebe cliques e não rouba o foco.
+Overlay para Windows que desenha um relógio, métricas do computador e o clima **atrás dos ícones da área de trabalho**, em todos os monitores ou apenas no monitor escolhido. Fica visível apenas quando a área de trabalho está à mostra, não recebe cliques e não rouba o foco.
 
 <img src="docs/screenshot.jpg" alt="Captura de tela do relógio da área de trabalho" width="100%">
 
@@ -22,9 +22,10 @@ Overlay para Windows que desenha um relógio, métricas do computador e o clima 
   - **Papel de parede do Windows** (inclusive por monitor).
   - **Imagem personalizada** (JPG, PNG, BMP, GIF, WebP).
   - **Vídeo personalizado** (MP4, M4V, WMV, AVI, MKV, MOV), em repetição e sem som.
-- Um relógio independente em **cada monitor** conectado.
+- Um relógio independente em **cada monitor** conectado, ou somente no monitor escolhido no menu **Monitor** da bandeja.
+- Widgets (Relógio, Clima, Sistema e Monitoramento) podem ser ocultados/mostrados individualmente pelo menu **Widgets** da bandeja.
 - Anúncio falado da hora cheia em português (voz SAPI do Windows).
-- Ícone na bandeja com **Abrir**, **Fundo**, **Clima**, **Iniciar com o Windows** e **Fechar**.
+- Ícone na bandeja com **Abrir**, **Fundo**, **Clima**, **Widgets**, **Monitor**, **Iniciar com o Windows** e **Fechar**.
 - Inicialização automática opcional junto com o Windows, sem privilégios de administrador.
 - Janela transparente ao mouse e sem ativação: pastas, ícones, área de trabalho e demais programas continuam funcionando normalmente.
 - Reorganização automática quando monitores são conectados/desconectados ou a resolução muda.
@@ -62,7 +63,7 @@ Para não depender do runtime instalado, use `--self-contained true`.
 
 O aplicativo inicia minimizado, apenas com o ícone na bandeja do sistema.
 
-- **Abrir**: garante que o relógio esteja ativo e reposicionado em todos os monitores.
+- **Abrir**: garante que o relógio esteja ativo e reposicionado nos monitores selecionados.
 - **Fundo**:
   - **Gradiente (padrão)**: volta ao visual original, sem imagem de fundo.
   - **Papel de parede do Windows**: mostra uma cópia do papel de parede atual, respeitando o estilo configurado no Windows (preencher, ajustar, esticar, centralizar, lado a lado ou abranger).
@@ -74,6 +75,10 @@ O aplicativo inicia minimizado, apenas com o ícone na bandeja do sistema.
   - **Atualizar agora**: busca novamente as condições atuais e a previsão.
   - **Definir cidade...**: pesquisa pelo nome e define a cidade manualmente.
   - **Usar localização automática**: estima a cidade pelo IP público.
+- **Widgets**: marca/desmarca cada widget exibido no overlay (Relógio, Clima, Sistema e Monitoramento). A escolha é salva e aplicada a todos os monitores ativos.
+- **Monitor**: escolhe onde o relógio aparece:
+  - **Todos os monitores**: volta a desenhar em todos os monitores conectados (padrão).
+  - **Monitor 1**, **Monitor 2**, ...: mantém o overlay apenas naquele monitor; o principal aparece identificado. A escolha é salva e reaplicada ao reiniciar. Se o monitor escolhido for desconectado, o aplicativo volta automaticamente para **Todos os monitores**.
 - **Falar a hora agora**: reproduz o anúncio na hora, para testar a voz sem esperar a próxima hora cheia.
 - **Iniciar com o Windows**: marca/desmarca a inicialização automática. Quando ativado, o relógio abre junto com o Windows, já minimizado na bandeja, sem janela e sem pedir senha de administrador.
 - **Fechar**: encerra o aplicativo por completo.
@@ -129,11 +134,16 @@ Exemplo:
   "BackgroundPath": null,
   "WeatherLatitude": -22.9055645,
   "WeatherLongitude": -47.0608256,
-  "WeatherCity": "Campinas, Sao Paulo"
+  "WeatherCity": "Campinas, Sao Paulo",
+  "ShowClock": true,
+  "ShowWeather": true,
+  "ShowSystem": true,
+  "ShowMetrics": true,
+  "SelectedMonitor": null
 }
 ```
 
-Os modos de fundo são `Gradient`, `WindowsWallpaper`, `Image` e `Video`. O arquivo é criado/atualizado automaticamente pelas opções da bandeja. Para voltar às configurações originais, feche o aplicativo e apague esse arquivo.
+Os modos de fundo são `Gradient`, `WindowsWallpaper`, `Image` e `Video`. `SelectedMonitor` é o nome do dispositivo do monitor (por exemplo, `\\.\DISPLAY1`); `null` significa todos os monitores. O arquivo é criado/atualizado automaticamente pelas opções da bandeja. Para voltar às configurações originais, feche o aplicativo e apague esse arquivo.
 
 A inicialização automática não fica nesse arquivo: ela usa a chave do usuário no registro do Windows.
 
@@ -147,7 +157,7 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 ## Observações técnicas
 
 - O formulário é acoplado como janela filha do `WorkerW` do Explorer (a camada do papel de parede), usando `SetParent` e estilos `WS_CHILD`, `WS_EX_TRANSPARENT`, `WS_EX_TOOLWINDOW` e `WS_EX_NOACTIVATE`.
-- Cada monitor recebe uma janela própria, posicionada em coordenadas de tela convertidas para o cliente do `WorkerW`.
+- Cada monitor ativo recebe uma janela própria, posicionada em coordenadas de tela convertidas para o cliente do `WorkerW`. O menu **Monitor** filtra a lista de janelas pelo nome do dispositivo (`Screen.DeviceName`) e cria/remove formulários dinamicamente.
 - O uso de CPU é calculado por `GetSystemTimes`, comparando os tempos de ocioso/kernel/usuário entre amostras de 1 segundo.
 - A memória usa `GlobalMemoryStatusEx`; a GPU usa os contadores de desempenho `GPU Engine` (categoria `Utilization Percentage`) como estimativa do uso total; a rede soma os contadores `GetIPStatistics` dos adaptadores ativos e calcula a diferença por segundo.
 - O papel de parede por monitor é lido pela interface COM `IDesktopWallpaper`; o estilo vem do registro do Windows. A leitura é feita fora do `WM_PAINT`, porque chamadas COM não podem ser feitas durante o processamento síncrono de entrada.
@@ -161,6 +171,7 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 
 - **O relógio não aparece**: minimize as janelas ou pressione `Win + D`. Use **Abrir** no ícone da bandeja para reposicionar.
 - **O relógio sumiu após reiniciar o Explorer**: use **Abrir** no ícone da bandeja para reacoplar.
+- **O relógio aparece só em um monitor**: verifique **Monitor → Todos os monitores**. Se um monitor foi desconectado, a seleção volta automaticamente para todos.
 - **O fundo personalizado não aparece**: confira se o arquivo ainda existe no caminho escolhido; use **Fundo → Remover fundo personalizado** para voltar ao papel de parede.
 - **O vídeo não toca**: o codec pode não estar instalado. O aplicativo volta ao gradiente e registra o motivo no log. Teste um MP4/H.264.
 - **Sem voz**: use **Falar a hora agora** na bandeja para testar. Verifique se há uma voz em português instalada, se o volume do sistema está ativo e se o dispositivo de saída correto está selecionado. Falhas de voz ficam registradas em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
@@ -173,7 +184,7 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 | Arquivo | Responsabilidade |
 | --- | --- |
 | `Program.cs` | Instância única, inicialização e log global de erros. |
-| `TrayApplicationContext.cs` | Ciclo de vida, bandeja, menus de fundo/clima/inicialização e sincronização dos monitores. |
+| `TrayApplicationContext.cs` | Ciclo de vida, bandeja, menus de fundo/clima/widgets/monitor/inicialização e sincronização dos monitores. |
 | `ClockModel.cs` | Hora, CPU, RAM, GPU, rede, clima e anúncio compartilhados entre os monitores. |
 | `ClockForm.cs` | Desenho do relógio, fundo, clima e cartão de métricas. |
 | `AppSettings.cs` | Leitura/gravação de `config.json`. |
