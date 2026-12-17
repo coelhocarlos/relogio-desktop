@@ -1,0 +1,35 @@
+name: Compilar
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar o .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restaurar dependências
+        run: dotnet restore
+
+      - name: Compilar
+        run: dotnet build -c Release --no-restore
+
+      - name: Publicar
+        run: dotnet publish -c Release -r win-x64 --self-contained false -o publish
+
+      - name: Guardar o executável
+        uses: actions/upload-artifact@v4
+        with:
+          name: relogio-desktop-win-x64
+          path: publish
