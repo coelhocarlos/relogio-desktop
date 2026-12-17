@@ -12,10 +12,10 @@ jobs:
 
     steps:
       - name: Baixar o código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Instalar o .NET 8
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
 
@@ -26,10 +26,10 @@ jobs:
         run: dotnet build -c Release --no-restore
 
       - name: Publicar
-        run: dotnet publish -c Release -r win-x64 --self-contained false -o publish
+        run: dotnet publish RelogioDesktop.csproj -c Release -r win-x64 --self-contained false -o publish
 
       - name: Guardar o executável
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: relogio-desktop-win-x64
           path: publish
