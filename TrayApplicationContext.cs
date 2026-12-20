@@ -11,6 +11,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly Dictionary<string, ClockForm> _clocks =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Control _dispatcher = new();
+    private readonly VoiceCommandMonitor _voiceMonitor;
 
     private readonly NotifyIcon _notifyIcon;
     private readonly Icon? _ownedIcon;
@@ -27,6 +28,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _showMetricsItem;
     private readonly ToolStripMenuItem _monitorMenu;
     private readonly ToolStripMenuItem _startWithWindowsItem;
+    private readonly ToolStripMenuItem _voiceMonitorItem;
 
     private bool _exiting;
     private bool _cleanedUp;
@@ -125,6 +127,22 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _startWithWindowsItem = new ToolStripMenuItem("Iniciar com o Windows");
         _startWithWindowsItem.Click += (_, _) => ToggleStartWithWindows();
 
+        _voiceMonitorItem = new ToolStripMenuItem("Monitor de voz (comandos)");
+        _voiceMonitorItem.Click += (_, _) => ToggleVoiceMonitor();
+
+        var voiceSettingsItem = new ToolStripMenuItem("Configurar voz e IA...");
+        voiceSettingsItem.Click += (_, _) => OpenVoiceAiSettings();
+
+        var askAiItem = new ToolStripMenuItem("Perguntar para a IA...");
+        askAiItem.Click += (_, _) => AskAi();
+
+        var voiceMenu = new ToolStripMenuItem("Voz e IA");
+        voiceMenu.DropDownItems.Add(_voiceMonitorItem);
+        voiceMenu.DropDownItems.Add(voiceSettingsItem);
+        voiceMenu.DropDownItems.Add(new ToolStripSeparator());
+        voiceMenu.DropDownItems.Add(askAiItem);
+        voiceMenu.DropDownOpening += (_, _) => UpdateMenuState();
+
         var speakNowItem = new ToolStripMenuItem("Falar a hora agora");
         speakNowItem.Click += (_, _) => SpeakCurrentTime();
 
@@ -137,6 +155,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add(weatherMenu);
         menu.Items.Add(widgetsMenu);
         menu.Items.Add(_monitorMenu);
+        menu.Items.Add(voiceMenu);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(speakNowItem);
         menu.Items.Add(_startWithWindowsItem);
@@ -149,7 +168,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon = new NotifyIcon
         {
             Icon = icon,
-            Text = "Relógio da área de trabalho — abrir/fechar",
+            Text = "Relógio da área de trabalho - abrir/fechar",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -157,6 +176,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+
+        _voiceMonitor = new VoiceCommandMonitor(_settings, _dispatcher, _model.Speaker);
+        _voiceMonitor.StatusChanged += message => ShowBalloon("Voz e IA", message);
+        _voiceMonitor.ApplySettings();
 
         UpdateMenuState();
 
@@ -259,6 +282,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _showWeatherItem.Checked = _settings.ShowWeather;
         _showSystemItem.Checked = _settings.ShowSystem;
         _showMetricsItem.Checked = _settings.ShowMetrics;
+        _voiceMonitorItem.Checked = _settings.VoiceCommandsEnabled;
 
         _startWithWindowsItem.Checked = StartupRegistration.IsEnabled();
     }
@@ -559,6 +583,89 @@ internal sealed class TrayApplicationContext : ApplicationContext
             "Falando a hora atual. Se não ouvir nada, confira o volume do Windows e o dispositivo de saída.");
     }
 
+    private void ToggleVoiceMonitor()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+
+        _settings.VoiceCommandsEnabled = !_settings.VoiceCommandsEnabled;
+        _settings.Save();
+        _voiceMonitor.ApplySettings();
+        UpdateMenuState();
+
+        ShowBalloon(
+            "Voz e IA",
+            _settings.VoiceCommandsEnabled
+                ? "Monitor de voz ativado. Diga: abrir bloco de notas, abrir Google Chrome ou abrir Microsoft Edge."
+                : "Monitor de voz desativado.");
+    }
+
+    private void OpenVoiceAiSettings()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+
+        using var dialog = new VoiceAiDialog(_settings);
+        if (dialog.ShowDialog() == DialogResult.OK)
+        {
+            _voiceMonitor.ApplySettings();
+            UpdateMenuState();
+            ShowBalloon("Voz e IA", "Configurações de voz/IA salvas.");
+        }
+    }
+
+    private void AskAi()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+
+        if (!_settings.AiEnabled || _settings.AiProvider == AiProviderKind.None || string.IsNullOrWhiteSpace(_settings.AiApiKey))
+        {
+            ShowBalloon("Voz e IA", "Configure a IA (provedor + chave) em 'Configurar voz e IA...'.", ToolTipIcon.Warning);
+            OpenVoiceAiSettings();
+            if (!_settings.AiEnabled || string.IsNullOrWhiteSpace(_settings.AiApiKey))
+            {
+                return;
+            }
+        }
+
+        using var dialog = new AskAiDialog();
+        if (dialog.ShowDialog() != DialogResult.OK)
+        {
+            return;
+        }
+
+        string question = dialog.Question;
+        if (string.IsNullOrWhiteSpace(question))
+        {
+            return;
+        }
+
+        ShowBalloon("Voz e IA", "Consultando a IA...");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var ai = new AiResponder(_settings);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                string answer = await ai.AskAsync(question, cts.Token).ConfigureAwait(false);
+                _model.SpeakText(answer);
+                ShowBalloon("Voz e IA", "Resposta recebida e falada.");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("Perguntar para IA (menu)", ex);
+                ShowBalloon("Voz e IA", "Falha ao consultar a IA. Veja o log.", ToolTipIcon.Warning);
+            }
+        });
+    }
+
     private void ToggleStartWithWindows()
     {
         if (_exiting)
@@ -656,6 +763,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             // Ignora falhas durante o encerramento.
         }
 
+        _voiceMonitor.Dispose();
         _model.Dispose();
 
         foreach (ClockForm clock in _clocks.Values.ToList())

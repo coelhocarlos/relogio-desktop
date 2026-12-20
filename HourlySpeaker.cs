@@ -56,13 +56,36 @@ internal sealed class HourlySpeaker : IDisposable
         StartSpeechThread(BuildPhrase(DateTime.Now.Hour));
     }
 
+    /// <summary>
+    /// Fala um texto livre (usado pelo monitor de voz / IA).
+    /// </summary>
+    public void Speak(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_disposed || _speaking)
+            {
+                return;
+            }
+
+            _speaking = true;
+        }
+
+        StartSpeechThread(text.Trim());
+    }
+
     private void StartSpeechThread(string phrase)
     {
         var thread = new Thread(() =>
         {
             try
             {
-                Speak(phrase);
+                SpeakSapi(phrase);
             }
             catch (Exception ex)
             {
@@ -127,7 +150,7 @@ internal sealed class HourlySpeaker : IDisposable
         };
     }
 
-    private static void Speak(string text)
+    private static void SpeakSapi(string text)
     {
         Type? sapiType = Type.GetTypeFromProgID("SAPI.SpVoice");
         if (sapiType is null)

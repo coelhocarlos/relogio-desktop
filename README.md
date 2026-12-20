@@ -29,6 +29,10 @@ Overlay para Windows que desenha um relógio, métricas do computador e o clima 
 - Inicialização automática opcional junto com o Windows, sem privilégios de administrador.
 - Janela transparente ao mouse e sem ativação: pastas, ícones, área de trabalho e demais programas continuam funcionando normalmente.
 - Reorganização automática quando monitores são conectados/desconectados ou a resolução muda.
+- Monitor de voz opcional com reconhecimento local do Windows (`System.Speech`): abre **Bloco de Notas**, **Google Chrome** ou **Microsoft Edge** por comando falado.
+- Modo IA opcional para perguntas por voz ou pelo menu, com endpoint compatível OpenAI (inclui NVIDIA NIM). A resposta é falada com a voz do Windows.
+
+> **Nota sobre API "free":** não existe uma chave universal gratuita e ilimitada para IA/STT. O reconhecimento de comandos usa o reconhecedor local do Windows, sem API e sem custo. Para perguntas com IA, você precisa de uma chave/endpoint de um provedor (por exemplo, NVIDIA NIM ou OpenAI-compatible). O app não inclui nem compartilha chaves.
 
 ## Requisitos
 
@@ -79,6 +83,10 @@ O aplicativo inicia minimizado, apenas com o ícone na bandeja do sistema.
 - **Monitor**: escolhe onde o relógio aparece:
   - **Todos os monitores**: volta a desenhar em todos os monitores conectados (padrão).
   - **Monitor 1**, **Monitor 2**, ...: mantém o overlay apenas naquele monitor; o principal aparece identificado. A escolha é salva e reaplicada ao reiniciar. Se o monitor escolhido for desconectado, o aplicativo volta automaticamente para **Todos os monitores**.
+- **Voz e IA**:
+  - **Monitor de voz (comandos)**: ativa/desativa a escuta pelo microfone. Diga, por exemplo: "abrir bloco de notas", "abrir Google Chrome", "abrir Microsoft Edge" ou "que horas são".
+  - **Configurar voz e IA...**: ajusta o provedor de IA, chave de API, endpoint e modelo. A chave fica salva localmente em `config.json`.
+  - **Perguntar para a IA...**: abre uma caixa para digitar a pergunta; a resposta é falada.
 - **Falar a hora agora**: reproduz o anúncio na hora, para testar a voz sem esperar a próxima hora cheia.
 - **Iniciar com o Windows**: marca/desmarca a inicialização automática. Quando ativado, o relógio abre junto com o Windows, já minimizado na bandeja, sem janela e sem pedir senha de administrador.
 - **Fechar**: encerra o aplicativo por completo.
@@ -139,11 +147,19 @@ Exemplo:
   "ShowWeather": true,
   "ShowSystem": true,
   "ShowMetrics": true,
-  "SelectedMonitor": null
+  "SelectedMonitor": null,
+  "VoiceCommandsEnabled": false,
+  "AiEnabled": false,
+  "AiProvider": "None",
+  "AiApiKey": null,
+  "AiEndpoint": null,
+  "AiModel": "meta/llama-3.1-8b-instruct"
 }
 ```
 
-Os modos de fundo são `Gradient`, `WindowsWallpaper`, `Image` e `Video`. `SelectedMonitor` é o nome do dispositivo do monitor (por exemplo, `\\.\DISPLAY1`); `null` significa todos os monitores. O arquivo é criado/atualizado automaticamente pelas opções da bandeja. Para voltar às configurações originais, feche o aplicativo e apague esse arquivo.
+Os modos de fundo são `Gradient`, `WindowsWallpaper`, `Image` e `Video`. `SelectedMonitor` é o nome do dispositivo do monitor (por exemplo, `\\.\DISPLAY1`); `null` significa todos os monitores. `AiProvider` pode ser `None`, `Nvidia` ou `OpenAiCompatible`. O arquivo é criado/atualizado automaticamente pelas opções da bandeja. Para voltar às configurações originais, feche o aplicativo e apague esse arquivo.
+
+Para NVIDIA NIM, use `AiProvider = Nvidia` e deixe o endpoint em branco (`null`) para usar `https://integrate.api.nvidia.com/v1/chat/completions`. A chave deve ser obtida diretamente da NVIDIA; o aplicativo não fornece uma chave gratuita.
 
 A inicialização automática não fica nesse arquivo: ela usa a chave do usuário no registro do Windows.
 
@@ -177,6 +193,8 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 - **Sem voz**: use **Falar a hora agora** na bandeja para testar. Verifique se há uma voz em português instalada, se o volume do sistema está ativo e se o dispositivo de saída correto está selecionado. Falhas de voz ficam registradas em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
 - **Clima errado ou indisponível**: defina a cidade manualmente em **Clima → Definir cidade...** e verifique a conexão com a internet.
 - **Não inicia com o Windows**: abra a bandeja e confira se **Iniciar com o Windows** está marcado. Se o executável foi movido, a opção é corrigida ao abrir o aplicativo; marque novamente se necessário.
+- **Monitor de voz não responde**: confirme que há um microfone padrão no Windows, que **Voz e IA → Monitor de voz (comandos)** está marcado e que existe um reconhecedor instalado. Fale de forma clara: "abrir google chrome". O status aparece em balão na bandeja e falhas são registradas no log.
+- **IA não responde**: verifique se **Voz e IA → Configurar voz e IA...** tem provedor, chave e modelo válidos. A chave não é fornecida pelo app; ela deve vir do seu provedor.
 - **Erros**: consulte o log em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
 
 ## Estrutura

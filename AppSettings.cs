@@ -35,6 +35,14 @@ internal sealed class AppSettings
     /// </summary>
     public string? SelectedMonitor { get; set; }
 
+    // Voz / IA
+    public bool VoiceCommandsEnabled { get; set; } = false;
+    public bool AiEnabled { get; set; } = false;
+    public AiProviderKind AiProvider { get; set; } = AiProviderKind.None;
+    public string? AiApiKey { get; set; }
+    public string? AiEndpoint { get; set; }
+    public string? AiModel { get; set; } = "meta/llama-3.1-8b-instruct";
+
     [JsonIgnore]
     public bool HasWeatherLocation =>
         WeatherLatitude.HasValue &&

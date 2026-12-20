@@ -153,6 +153,18 @@ internal sealed class ClockModel : IDisposable
         _speaker.AnnounceNow();
     }
 
+    public void SpeakText(string text)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _speaker.Speak(text);
+    }
+
+    public HourlySpeaker Speaker => _speaker;
+
     public void UseAutomaticLocation()
     {
         if (_disposed)
