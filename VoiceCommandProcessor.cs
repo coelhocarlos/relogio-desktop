@@ -130,6 +130,7 @@ internal static class VoiceCommandProcessor
         {
             "pesquisar", "pesquise", "perguntar", "pergunte",
             "responder", "responda", "me diga", "me fale",
+            "me informe", "me informar", "informe", "explique", "fale sobre", "quero saber",
             "o que e", "o que", "quem e", "quem", "como",
             "quando", "onde", "por que", "porque", "qual"
         };

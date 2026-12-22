@@ -45,6 +45,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
     private readonly AiResponder _ai;
     private readonly HourlySpeaker _speaker;
     private readonly Timer _restartTimer;
+    private readonly Timer _watchdogTimer;
     private WinSpeech.SpeechRecognizer? _winRecognizer;
     private SpeechRecognitionEngine? _sapiRecognizer;
     private bool _enabled;
@@ -55,6 +56,8 @@ internal sealed class VoiceCommandMonitor : IDisposable
     private string _activeEngine = "";
     private DateTime _lastTriggerAt = DateTime.MinValue;
     private DateTime _lastRestartAt = DateTime.MinValue;
+    private DateTime _lastResultAt = DateTime.MinValue;
+    private DateTime _lastSessionStart = DateTime.MinValue;
 
     public VoiceCommandMonitor(AppSettings settings, Control dispatcher, HourlySpeaker speaker)
     {
@@ -63,12 +66,18 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _speaker = speaker;
         _ai = new AiResponder(settings);
 
-        _restartTimer = new Timer { Interval = 2000 };
+        _restartTimer = new Timer { Interval = 600 };
         _restartTimer.Tick += (_, _) =>
         {
             _restartTimer.Stop();
             EnsureStarted();
         };
+
+        // O WinRT pode encerrar/ travar a sessão contínua sem disparar Completed.
+        // Este watchdog mantém o microfone sempre reaparelhado quando ocioso.
+        _watchdogTimer = new Timer { Interval = 15_000 };
+        _watchdogTimer.Tick += (_, _) => CheckWatchdog();
+        _watchdogTimer.Start();
     }
 
     private string WakeWord =>
@@ -156,6 +165,30 @@ internal sealed class VoiceCommandMonitor : IDisposable
         }
     }
 
+    private void CheckWatchdog()
+    {
+        if (_disposed || !_enabled || _capturing || _starting)
+        {
+            return;
+        }
+
+        DateTime now = DateTime.Now;
+        bool notListening = !_listening;
+        bool idleStale = _listening &&
+                         _lastResultAt != DateTime.MinValue &&
+                         now - _lastResultAt > TimeSpan.FromSeconds(60);
+
+        if (!notListening && !idleStale)
+        {
+            return;
+        }
+
+        AppLog.Voice($"[Watchdog] Reaparelhando microfone (ouvindo={_listening}, último resultado={_lastResultAt:HH:mm:ss}).");
+        _listening = false;
+        _activeEngine = "";
+        _restartTimer.Start();
+    }
+
     private bool TryStartWinRt()
     {
         try
@@ -204,6 +237,8 @@ internal sealed class VoiceCommandMonitor : IDisposable
                     _winRecognizer = recognizer;
                     _listening = true;
                     _activeEngine = "WinRT";
+                    _lastResultAt = DateTime.Now;
+                    _lastSessionStart = DateTime.Now;
 
                     string tag = recognizer.CurrentLanguage?.LanguageTag ?? language.LanguageTag;
                     Report($"Monitor de voz ativo ({tag}). Diga \"{WakeWord}\", aguarde \"Aguardando o pedido\" e peça para abrir algo.");
@@ -257,6 +292,8 @@ internal sealed class VoiceCommandMonitor : IDisposable
             _sapiRecognizer = engine;
             _listening = true;
             _activeEngine = "SAPI";
+            _lastResultAt = DateTime.Now;
+            _lastSessionStart = DateTime.Now;
             Report($"Monitor de voz ativo ({chosen.Culture.Name}). Diga \"{WakeWord}\", aguarde \"Aguardando o pedido\" e peça para abrir algo.");
             return true;
         }
@@ -317,6 +354,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
         WinSpeech.SpeechRecognitionResult result = args.Result;
         string text = result.Text?.Trim() ?? string.Empty;
+        _lastResultAt = DateTime.Now;
         AppLog.Voice($"Reconhecido: \"{text}\" (confiança {result.Confidence}, status {result.Status})");
 
         try
@@ -357,6 +395,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
         string text = e.Result?.Text?.Trim() ?? string.Empty;
         float confidence = e.Result?.Confidence ?? 0f;
+        _lastResultAt = DateTime.Now;
         AppLog.Voice($"Reconhecido: \"{text}\" (confiança {confidence:P0})");
 
         try
@@ -701,22 +740,34 @@ internal sealed class VoiceCommandMonitor : IDisposable
                 return;
             }
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
             WinSpeech.SpeechRecognitionResult result =
                 await recognizer.RecognizeAsync().AsTask(cts.Token);
 
             string phrase = result.Text?.Trim() ?? string.Empty;
             AppLog.Voice($"[Pedido] Reconhecido: \"{phrase}\" (confiança {result.Confidence}, status {result.Status})");
+            TryDisposeWin(recognizer);
+            recognizer = null;
 
-            if (!string.IsNullOrWhiteSpace(phrase))
+            if (!string.IsNullOrWhiteSpace(phrase) &&
+                result.Status == WinSpeech.SpeechRecognitionResultStatus.Success &&
+                result.Confidence != WinSpeech.SpeechRecognitionConfidence.Rejected)
             {
-                HandleRecognized(phrase, result.Confidence == WinSpeech.SpeechRecognitionConfidence.Rejected, ignoreCooldown: true);
+                HandleRecognized(phrase, false, ignoreCooldown: true);
+                return;
             }
-            else
+
+            // Não era um comando da lista: tenta ditado único para frases livres/perguntas.
+            // Como é uma captura curta e separada, não afeta a estabilidade da escuta contínua.
+            string? freeText = await TryCaptureDictationOnceAsync(language, 10);
+            if (!string.IsNullOrWhiteSpace(freeText))
             {
-                _speaker.Speak("Não entendi o pedido.");
-                Report("Não entendi o pedido. Diga o nome de chamada e tente novamente.");
+                HandleRecognized(freeText, false, ignoreCooldown: true);
+                return;
             }
+
+            _speaker.Speak("Não entendi o pedido. Pode chamar de novo.");
+            Report("Não entendi o pedido. Fico aguardando você dizer o nome de chamada.");
         }
         catch (OperationCanceledException)
         {
@@ -735,6 +786,57 @@ internal sealed class VoiceCommandMonitor : IDisposable
             {
                 _restartTimer.Start();
             }
+        }
+    }
+
+    /// <summary>
+    /// Captura uma única frase em ditado livre (usada só como fallback de pedidos fora da lista).
+    /// </summary>
+    private async Task<string?> TryCaptureDictationOnceAsync(Language language, int seconds)
+    {
+        WinSpeech.SpeechRecognizer? recognizer = null;
+        try
+        {
+            recognizer = new WinSpeech.SpeechRecognizer(language);
+            recognizer.Timeouts.InitialSilenceTimeout = TimeSpan.FromSeconds(Math.Min(seconds, 8));
+            recognizer.Timeouts.EndSilenceTimeout = TimeSpan.FromMilliseconds(500);
+            recognizer.Timeouts.BabbleTimeout = TimeSpan.Zero;
+            recognizer.Constraints.Add(
+                new WinSpeech.SpeechRecognitionTopicConstraint(
+                    WinSpeech.SpeechRecognitionScenario.Dictation, "freeFallback"));
+
+            WinSpeech.SpeechRecognitionCompilationResult compilation =
+                await recognizer.CompileConstraintsAsync();
+            AppLog.Voice($"[Ditado livre] {language.LanguageTag}: compilação {compilation.Status}");
+            if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
+            {
+                return null;
+            }
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+            WinSpeech.SpeechRecognitionResult result =
+                await recognizer.RecognizeAsync().AsTask(cts.Token);
+
+            string text = result.Text?.Trim() ?? string.Empty;
+            AppLog.Voice($"[Ditado livre] Reconhecido: \"{text}\" (status {result.Status})");
+            return result.Status == WinSpeech.SpeechRecognitionResultStatus.Success &&
+                   !string.IsNullOrWhiteSpace(text)
+                ? text
+                : null;
+        }
+        catch (OperationCanceledException)
+        {
+            AppLog.Voice("[Ditado livre] Tempo esgotado aguardando fala.");
+            return null;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Capturar fala livre", ex);
+            return null;
+        }
+        finally
+        {
+            TryDisposeWin(recognizer);
         }
     }
 
@@ -877,6 +979,8 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _enabled = false;
         _restartTimer.Stop();
         _restartTimer.Dispose();
+        _watchdogTimer.Stop();
+        _watchdogTimer.Dispose();
         StopEngineOnly();
     }
 }
