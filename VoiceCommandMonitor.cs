@@ -104,7 +104,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
     private string WakeWord =>
         string.IsNullOrWhiteSpace(_settings.VoiceWakeWord)
-            ? "computador"
+            ? "bill"
             : _settings.VoiceWakeWord.Trim().ToLowerInvariant();
 
     private IEnumerable<string> WakePhrases()
@@ -379,16 +379,17 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
         bool rejected = result.Confidence == WinSpeech.SpeechRecognitionConfidence.Rejected ||
                         result.Status != WinSpeech.SpeechRecognitionResultStatus.Success;
+        bool lowConfidence = result.Confidence == WinSpeech.SpeechRecognitionConfidence.Low;
 
         try
         {
             if (_dispatcher.IsDisposed)
             {
-                HandleRecognized(text, rejected);
+                HandleRecognized(text, rejected, lowConfidence: lowConfidence);
                 return;
             }
 
-            _dispatcher.BeginInvoke(() => HandleRecognized(text, rejected));
+            _dispatcher.BeginInvoke(() => HandleRecognized(text, rejected, lowConfidence: lowConfidence));
         }
         catch
         {
@@ -422,13 +423,14 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
         try
         {
+            bool low = confidence < 0.75f;
             if (_dispatcher.IsDisposed)
             {
-                HandleRecognized(text, confidence < 0.55f);
+                HandleRecognized(text, confidence < 0.55f, lowConfidence: low);
                 return;
             }
 
-            _dispatcher.BeginInvoke(() => HandleRecognized(text, confidence < 0.55f));
+            _dispatcher.BeginInvoke(() => HandleRecognized(text, confidence < 0.55f, lowConfidence: low));
         }
         catch
         {
@@ -482,7 +484,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
         }
     }
 
-    private void HandleRecognized(string text, bool rejected, bool ignoreCooldown = false)
+    private void HandleRecognized(string text, bool rejected, bool ignoreCooldown = false, bool lowConfidence = false, bool fromWakeWord = false)
     {
         if (_disposed || !_enabled)
         {
@@ -524,7 +526,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
             }
             else
             {
-                ProcessPhrase(remainder);
+                ProcessPhrase(remainder, lowConfidence, fromWakeWord: true, awaiting: true);
             }
 
             return;
@@ -535,8 +537,21 @@ internal sealed class VoiceCommandMonitor : IDisposable
             return;
         }
 
-        // Compatibilidade: pedidos ditos diretamente, sem o nome de chamada, também funcionam.
-        ProcessPhrase(text);
+        // Sem nome de chamada: só aceita comandos claros (confiança não-baixa)
+        // para evitar que ruído/TV abra navegadores sozinho.
+        if (lowConfidence)
+        {
+            AppLog.Voice($"Ignorado por baixa confiança/sem nome de chamada: \"{text}\"");
+            if (awaiting)
+            {
+                _speaker.Speak("Não entendi. Repita o pedido.");
+                Report("Não entendi. Repita o pedido após dizer o nome de chamada.");
+            }
+
+            return;
+        }
+
+        ProcessPhrase(text, lowConfidence: false, fromWakeWord: awaiting || fromWakeWord, awaiting: awaiting);
     }
 
     private void StartAwaitingCommand()
@@ -544,7 +559,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _awaitingCommandUntil = DateTime.Now.AddSeconds(12);
         _sawUnmatchedSpeech = false;
         _unmatchedTimer.Stop();
-        const string prompt = "Aguardando o pedido.";
+        const string prompt = "Em que posso lhe Servir.";
         Report(prompt);
         _speaker.Speak(prompt);
     }
@@ -561,7 +576,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _unmatchedTimer.Start();
     }
 
-    private void ProcessPhrase(string text)
+    private void ProcessPhrase(string text, bool lowConfidence = false, bool fromWakeWord = false, bool awaiting = false)
     {
         if (IsQuestionTrigger(text))
         {
@@ -573,6 +588,12 @@ internal sealed class VoiceCommandMonitor : IDisposable
         VoiceCommandResult result = VoiceCommandProcessor.TryExecute(text);
         if (!string.IsNullOrWhiteSpace(result.Feedback))
         {
+            if (lowConfidence && !fromWakeWord)
+            {
+                AppLog.Voice($"Ignorado comando de baixa confiança: \"{text}\"");
+                return;
+            }
+
             _lastTriggerAt = DateTime.Now;
             _speaker.Speak(result.Feedback);
             Report(result.Feedback);
@@ -581,6 +602,12 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
         if (!string.IsNullOrWhiteSpace(result.QuestionForAi))
         {
+            if (lowConfidence && !fromWakeWord)
+            {
+                AppLog.Voice($"Ignorada pergunta de baixa confiança: \"{text}\"");
+                return;
+            }
+
             _lastTriggerAt = DateTime.Now;
             HandleAiQuestion(result.QuestionForAi);
             return;
@@ -591,6 +618,13 @@ internal sealed class VoiceCommandMonitor : IDisposable
         {
             _lastTriggerAt = DateTime.Now;
             HandleAiQuestion(text);
+            return;
+        }
+
+        if (awaiting)
+        {
+            _speaker.Speak("Não entendi. Repita o pedido.");
+            Report("Não entendi. Repita o pedido após dizer o nome de chamada.");
         }
     }
 
