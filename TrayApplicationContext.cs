@@ -179,6 +179,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _voiceMonitor = new VoiceCommandMonitor(_settings, _dispatcher, _model.Speaker);
         _voiceMonitor.StatusChanged += message => ShowBalloon("Voz e IA", message);
+        _voiceMonitor.QuestionInputRequested += () =>
+        {
+            try
+            {
+                if (!_dispatcher.IsDisposed)
+                {
+                    _dispatcher.BeginInvoke(AskAi);
+                }
+            }
+            catch
+            {
+                // app encerrando
+            }
+        };
         _voiceMonitor.ApplySettings();
 
         UpdateMenuState();
