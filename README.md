@@ -29,7 +29,7 @@ Overlay para Windows que desenha um relógio, métricas do computador e o clima 
 - Inicialização automática opcional junto com o Windows, sem privilégios de administrador.
 - Janela transparente ao mouse e sem ativação: pastas, ícones, área de trabalho e demais programas continuam funcionando normalmente.
 - Reorganização automática quando monitores são conectados/desconectados ou a resolução muda.
-- Monitor de voz opcional com reconhecimento local do Windows (`System.Speech`): abre **Bloco de Notas**, **Google Chrome** ou **Microsoft Edge** por comando falado.
+- Monitor de voz opcional com reconhecimento local do Windows (WinRT `Windows.Media.SpeechRecognition`, com fallback SAPI): abre **Bloco de Notas**, **Google Chrome** ou **Microsoft Edge** por comando falado e envia perguntas faladas para a IA.
 - Modo IA opcional para perguntas por voz ou pelo menu, com endpoint compatível OpenAI (inclui NVIDIA NIM). A resposta é falada com a voz do Windows.
 
 > **Nota sobre API "free":** não existe uma chave universal gratuita e ilimitada para IA/STT. O reconhecimento de comandos usa o reconhecedor local do Windows, sem API e sem custo. Para perguntas com IA, você precisa de uma chave/endpoint de um provedor (por exemplo, NVIDIA NIM ou OpenAI-compatible). O app não inclui nem compartilha chaves.
@@ -189,7 +189,7 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 - O vídeo usa `MediaPlayer` do WPF em um thread STA dedicado, renderiza cada quadro com `RenderTargetBitmap` e copia os pixels para um `Bitmap` GDI+ desenhado pelo WinForms.
 - O clima usa `HttpClient` com tempo limite de 15 segundos e atualização a cada 20 minutos.
 - A inicialização automática grava o caminho do executável na chave `Run` do usuário; se o Explorer ainda não estiver pronto no logon, o acoplamento é tentado novamente por até 30 segundos.
-- A fala usa a API COM `SAPI.SpVoice`, em uma thread STA separada, sem pacotes NuGet.
+- A fala (saída) usa a API COM `SAPI.SpVoice`, em uma thread STA separada, sem pacotes NuGet. O reconhecimento (entrada) usa `Windows.Media.SpeechRecognition` (WinRT, mesmo motor do app VoiceNotepad) via `net8.0-windows10.0.19041.0`, com fallback para `System.Speech` (SAPI).
 - O aplicativo usa instância única (mutex). Se já estiver aberto, exibe um aviso em vez de iniciar outra cópia.
 
 ## Solução de problemas
@@ -202,7 +202,7 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 - **Sem voz**: use **Falar a hora agora** na bandeja para testar. Verifique se há uma voz em português instalada, se o volume do sistema está ativo e se o dispositivo de saída correto está selecionado. Falhas de voz ficam registradas em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
 - **Clima errado ou indisponível**: defina a cidade manualmente em **Clima → Definir cidade...** e verifique a conexão com a internet.
 - **Não inicia com o Windows**: abra a bandeja e confira se **Iniciar com o Windows** está marcado. Se o executável foi movido, a opção é corrigida ao abrir o aplicativo; marque novamente se necessário.
-- **Monitor de voz não responde**: confirme que há um microfone padrão no Windows, que **Voz e IA → Monitor de voz (comandos)** está marcado e que existe um reconhecedor instalado. Fale de forma clara: "abrir google chrome". O status aparece em balão na bandeja e falhas são registradas no log.
+- **Monitor de voz não responde**: confirme que há um microfone padrão no Windows, que **Voz e IA → Monitor de voz (comandos)** está marcado e que o pacote de Fala/Reconhecimento de fala do Windows está instalado para pt-BR (Configurações > Hora e idioma > Idioma e região > Português (Brasil) > Opções > Fala > Baixar). Fale de forma clara: "abrir bloco de notas" ou "abrir google chrome". O status aparece em balão na bandeja; reconhecimentos e falhas são registrados em `%LOCALAPPDATA%\RelogioDesktop\voz.log` e `erros.log`.
 - **IA não responde**: verifique se **Voz e IA → Configurar voz e IA...** tem provedor, chave e modelo válidos. A chave não é fornecida pelo app; ela deve vir do seu provedor.
 - **Erros**: consulte o log em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
 
@@ -230,7 +230,12 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 | `NetworkSampler.cs` | Amostragem de rede via `NetworkInterface`. |
 | `HourlySpeaker.cs` | Anúncio da hora via SAPI. |
 | `StartupRegistration.cs` | Ativação da inicialização automática com o Windows (registro do usuário). |
-| `AppLog.cs` | Registro de erros em disco. |
+| `VoiceCommandMonitor.cs` | Escuta contínua de comandos e perguntas (WinRT/SAPI) e aciona ações/IA. |
+| `VoiceCommandProcessor.cs` | Interpreta comandos locais (Bloco de Notas, Chrome, Edge, hora) e extrai perguntas. |
+| `VoiceAiDialog.cs` | Configuração de voz/IA: provedor, endpoint, modelo e chave de API. |
+| `AskAiDialog.cs` | Janela para fazer perguntas à IA por texto. |
+| `AiResponder.cs` | Consulta a endpoint compatível OpenAI (NVIDIA NIM). |
+| `AppLog.cs` | Registro de erros e eventos de voz em disco. |
 
 ## Licença
 

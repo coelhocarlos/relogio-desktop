@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Text;
 
 namespace RelogioDesktop;
@@ -69,28 +70,56 @@ internal static class VoiceCommandProcessor
 
     private static VoiceCommandResult StartBrowser(string exe, string url, string ok)
     {
+        string[] candidates = exe == "chrome"
+            ? ["chrome.exe", "chrome",
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google", "Chrome", "Application", "chrome.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Google", "Chrome", "Application", "chrome.exe")]
+            : ["msedge.exe", "microsoft-edge:"];
+
+        foreach (string candidate in candidates)
+        {
+            if (candidate.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), StringComparison.OrdinalIgnoreCase)
+                || candidate.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), StringComparison.OrdinalIgnoreCase)
+                || candidate.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), StringComparison.OrdinalIgnoreCase))
+            {
+                if (!File.Exists(candidate))
+                {
+                    continue;
+                }
+            }
+
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = candidate,
+                    Arguments = candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? url : string.Empty,
+                    UseShellExecute = true
+                });
+                return new VoiceCommandResult { Feedback = ok };
+            }
+            catch
+            {
+                // tenta o próximo caminho
+            }
+        }
+
         try
         {
             Process.Start(new ProcessStartInfo
             {
-                FileName = exe,
-                Arguments = url,
-                UseShellExecute = true
+                FileName = "cmd.exe",
+                Arguments = $"/c start \"\" {exe} {url}",
+                CreateNoWindow = true,
+                UseShellExecute = false
             });
             return new VoiceCommandResult { Feedback = ok };
         }
-        catch
+        catch (Exception ex)
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
-                return new VoiceCommandResult { Feedback = ok };
-            }
-            catch (Exception ex)
-            {
-                AppLog.Error($"Abrir navegador {exe}", ex);
-                return new VoiceCommandResult { Feedback = "Não consegui abrir o navegador." };
-            }
+            AppLog.Error($"Abrir navegador {exe}", ex);
+            return new VoiceCommandResult { Feedback = "Não consegui abrir o navegador." };
         }
     }
 

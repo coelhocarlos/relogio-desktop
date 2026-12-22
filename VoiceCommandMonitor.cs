@@ -1,20 +1,43 @@
 ﻿using System.Speech.Recognition;
+using Windows.Globalization;
+using WinSpeech = Windows.Media.SpeechRecognition;
 using Timer = System.Windows.Forms.Timer;
 
 namespace RelogioDesktop;
 
+/// <summary>
+/// Monitor de comandos de voz. Tenta primeiro o motor moderno do Windows (WinRT,
+/// mesmo usado pelo VoiceNotepad da pasta Call) e cai para SAPI se indisponível.
+/// </summary>
 internal sealed class VoiceCommandMonitor : IDisposable
 {
+    private static readonly string[] CommandPhrases =
+    [
+        "abrir bloco de notas", "abre bloco de notas", "abra bloco de notas",
+        "abrir o bloco de notas", "abre o bloco de notas", "abra o bloco de notas",
+        "abrir notepad", "abre notepad", "abra notepad", "open notepad",
+        "abrir microsoft edge", "abre microsoft edge", "abra microsoft edge",
+        "abrir o microsoft edge", "abre o microsoft edge", "abra o microsoft edge",
+        "abrir edge", "abre edge", "abra edge", "abrir o edge", "open edge", "open microsoft edge",
+        "abrir google chrome", "abre google chrome", "abra google chrome",
+        "abrir o google chrome", "abre o google chrome", "abra o google chrome",
+        "abrir chrome", "abre chrome", "abra chrome", "abrir o chrome", "open chrome", "open google chrome",
+        "que horas são", "que horas sao", "hora atual"
+    ];
+
     private readonly AppSettings _settings;
     private readonly Control _dispatcher;
     private readonly AiResponder _ai;
     private readonly HourlySpeaker _speaker;
     private readonly Timer _restartTimer;
-    private SpeechRecognitionEngine? _engine;
+    private WinSpeech.SpeechRecognizer? _winRecognizer;
+    private SpeechRecognitionEngine? _sapiRecognizer;
     private bool _enabled;
     private bool _disposed;
     private bool _starting;
     private bool _listening;
+    private string _activeEngine = "";
+    private DateTime _lastTriggerAt = DateTime.MinValue;
 
     public VoiceCommandMonitor(AppSettings settings, Control dispatcher, HourlySpeaker speaker)
     {
@@ -23,26 +46,15 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _speaker = speaker;
         _ai = new AiResponder(settings);
 
-        _restartTimer = new Timer { Interval = 5000 };
-        _restartTimer.Tick += (_, _) => EnsureStarted();
+        _restartTimer = new Timer { Interval = 1500 };
+        _restartTimer.Tick += (_, _) =>
+        {
+            _restartTimer.Stop();
+            EnsureStarted();
+        };
     }
 
     public event Action<string>? StatusChanged;
-
-    public bool IsSupported
-    {
-        get
-        {
-            try
-            {
-                return SpeechRecognitionEngine.InstalledRecognizers().Count > 0;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-    }
 
     public void ApplySettings()
     {
@@ -59,7 +71,6 @@ internal sealed class VoiceCommandMonitor : IDisposable
         }
 
         EnsureStarted();
-        _restartTimer.Start();
     }
 
     private void EnsureStarted()
@@ -69,73 +80,22 @@ internal sealed class VoiceCommandMonitor : IDisposable
             return;
         }
 
-        if (!IsSupported)
-        {
-            Report("Reconhecimento de voz indisponível (nenhum recognizer instalado no Windows).");
-            _restartTimer.Stop();
-            return;
-        }
-
         _starting = true;
         try
         {
             StopEngineOnly();
 
-            RecognizerInfo? recognizer = SelectRecognizer();
-            if (recognizer is null)
+            if (TryStartWinRt())
             {
-                Report("Nenhum reconhecedor de voz compatível foi encontrado.");
-                _restartTimer.Stop();
                 return;
             }
 
-            var engine = new SpeechRecognitionEngine(recognizer);
-            engine.SpeechRecognized += OnSpeechRecognized;
-            engine.SpeechRecognitionRejected += (_, _) => { /* ignora ruído */ };
-            engine.RecognizeCompleted += OnRecognizeCompleted;
-
-            Choices commands = new Choices(
-                "abrir bloco de notas",
-                "abrir notepad",
-                "abrir google chrome",
-                "abrir chrome",
-                "abrir microsoft edge",
-                "abrir edge",
-                "que horas são",
-                "que horas sao",
-                "hora atual");
-
-            var gb = new GrammarBuilder(commands) { Culture = recognizer.Culture };
-
-            // Gramática livre (dictation) para perguntas. Se falhar, seguimos só com comandos.
-            try
+            if (TryStartSapi())
             {
-                var dictation = new DictationGrammar();
-                engine.LoadGrammar(dictation);
-            }
-            catch (Exception ex)
-            {
-                AppLog.Error("Carregar ditado para monitor de voz", ex);
+                return;
             }
 
-            engine.LoadGrammar(new Grammar(gb));
-
-            try
-            {
-                engine.SetInputToDefaultAudioDevice();
-                engine.RecognizeAsync(RecognizeMode.Multiple);
-                _engine = engine;
-                _listening = true;
-                Report($"Monitor de voz ativo ({recognizer.Culture.Name}). Diga: abrir bloco de notas, abrir Google Chrome, abrir Microsoft Edge.");
-            }
-            catch (Exception ex)
-            {
-                AppLog.Error("Iniciar captura de microfone para voz", ex);
-                engine.Dispose();
-                _engine = null;
-                _listening = false;
-                Report("Não foi possível acessar o microfone para o monitor de voz.");
-            }
+            Report("Reconhecimento de voz indisponível. Instale o pacote de Fala do Windows (Configurações > Hora e idioma > Idioma > Opções > Fala > Baixar).");
         }
         catch (Exception ex)
         {
@@ -148,77 +108,302 @@ internal sealed class VoiceCommandMonitor : IDisposable
         }
     }
 
-    private static RecognizerInfo? SelectRecognizer()
+    private bool TryStartWinRt()
     {
-        var installed = SpeechRecognitionEngine.InstalledRecognizers();
-        if (installed.Count == 0)
+        try
         {
-            return null;
-        }
+            var supported = WinSpeech.SpeechRecognizer.SupportedGrammarLanguages;
+            AppLog.Voice($"[WinRT] Idiomas disponíveis: {string.Join(", ", supported.Select(l => l.LanguageTag))}");
+            var candidates = BuildWinRtCandidates(supported);
+            if (candidates.Count == 0)
+            {
+                return false;
+            }
 
-        RecognizerInfo? pt = installed.FirstOrDefault(r => r.Culture.Name.StartsWith("pt", StringComparison.OrdinalIgnoreCase));
-        if (pt is not null)
+            Exception? lastError = null;
+
+            foreach (Language language in candidates)
+            {
+                WinSpeech.SpeechRecognizer? recognizer = null;
+                try
+                {
+                    recognizer = new WinSpeech.SpeechRecognizer(language);
+                    recognizer.Constraints.Add(new WinSpeech.SpeechRecognitionListConstraint(CommandPhrases, "appCommands"));
+
+                    // Tenta também reconhecimento livre para perguntas à IA. Se não compilar
+                    // (ex.: sem recurso de ditado), segue apenas com os comandos.
+                    try
+                    {
+                        recognizer.Constraints.Add(
+                            new WinSpeech.SpeechRecognitionTopicConstraint(
+                                WinSpeech.SpeechRecognitionScenario.Dictation, "aiQuestions"));
+                    }
+                    catch
+                    {
+                        // opcional
+                    }
+
+                    WinSpeech.SpeechRecognitionCompilationResult compilation =
+                        recognizer.CompileConstraintsAsync().AsTask().GetAwaiter().GetResult();
+
+                    string constraintMode = "lista de comandos + ditado para IA";
+                    if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
+                    {
+                        // Sem o tópico de ditado, tenta só a lista de comandos.
+                        while (recognizer.Constraints.Count > 1)
+                        {
+                            recognizer.Constraints.RemoveAt(recognizer.Constraints.Count - 1);
+                        }
+
+                        compilation = recognizer.CompileConstraintsAsync().AsTask().GetAwaiter().GetResult();
+                        constraintMode = "somente lista de comandos";
+                        if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
+                        {
+                            TryDisposeWin(recognizer);
+                            continue;
+                        }
+                    }
+
+                    AppLog.Voice($"[WinRT] {language.LanguageTag}: compilação {compilation.Status} ({constraintMode})");
+
+                    recognizer.Timeouts.InitialSilenceTimeout = TimeSpan.FromSeconds(10);
+                    recognizer.Timeouts.EndSilenceTimeout = TimeSpan.FromMilliseconds(400);
+                    recognizer.Timeouts.BabbleTimeout = TimeSpan.Zero;
+
+                    recognizer.ContinuousRecognitionSession.ResultGenerated += OnWinResultGenerated;
+                    recognizer.ContinuousRecognitionSession.Completed += OnWinSessionCompleted;
+                    recognizer.ContinuousRecognitionSession.StartAsync().AsTask().GetAwaiter().GetResult();
+
+                    _winRecognizer = recognizer;
+                    _listening = true;
+                    _activeEngine = "WinRT";
+
+                    string tag = recognizer.CurrentLanguage?.LanguageTag ?? language.LanguageTag;
+                    Report($"Monitor de voz ativo ({tag}). Diga: abrir bloco de notas, abrir Google Chrome ou abrir Microsoft Edge.");
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    TryDisposeWin(recognizer);
+                }
+            }
+
+            if (lastError is not null)
+            {
+                AppLog.Error("Iniciar reconhecimento WinRT", lastError);
+            }
+
+            return false;
+        }
+        catch (Exception ex)
         {
-            return pt;
+            AppLog.Error("Verificar reconhecimento WinRT", ex);
+            return false;
         }
-
-        RecognizerInfo? en = installed.FirstOrDefault(r => r.Culture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase));
-        return en ?? installed[0];
     }
 
-    private void OnRecognizeCompleted(object? sender, RecognizeCompletedEventArgs e)
+    private bool TryStartSapi()
     {
-        _listening = false;
-        if (_disposed || !_enabled)
+        try
+        {
+            var installed = SpeechRecognitionEngine.InstalledRecognizers();
+            if (installed.Count == 0)
+            {
+                return false;
+            }
+
+            RecognizerInfo? chosen =
+                installed.FirstOrDefault(r => r.Culture.Name.Equals("pt-BR", StringComparison.OrdinalIgnoreCase)) ??
+                installed.FirstOrDefault(r => r.Culture.Name.StartsWith("pt", StringComparison.OrdinalIgnoreCase)) ??
+                installed.FirstOrDefault(r => r.Culture.Name.Equals("en-US", StringComparison.OrdinalIgnoreCase)) ??
+                installed[0];
+
+            var engine = new SpeechRecognitionEngine(chosen);
+            var gb = new GrammarBuilder(new Choices(CommandPhrases)) { Culture = chosen.Culture };
+            engine.LoadGrammar(new Grammar(gb));
+            engine.SpeechRecognized += OnSapiRecognized;
+            engine.RecognizeCompleted += OnSapiCompleted;
+            engine.SetInputToDefaultAudioDevice();
+            engine.RecognizeAsync(RecognizeMode.Multiple);
+
+            _sapiRecognizer = engine;
+            _listening = true;
+            _activeEngine = "SAPI";
+            Report($"Monitor de voz ativo ({chosen.Culture.Name}). Diga: abrir bloco de notas, abrir Google Chrome ou abrir Microsoft Edge.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Iniciar reconhecimento SAPI", ex);
+            return false;
+        }
+    }
+
+    private static List<Language> BuildWinRtCandidates(IReadOnlyList<Language> supported)
+    {
+        var result = new List<Language>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(Language? lang)
+        {
+            if (lang is null || !seen.Add(lang.LanguageTag))
+            {
+                return;
+            }
+
+            result.Add(lang);
+        }
+
+        Add(supported.FirstOrDefault(l => l.LanguageTag.Equals("pt-BR", StringComparison.OrdinalIgnoreCase)));
+        foreach (Language l in supported.Where(l => l.LanguageTag.StartsWith("pt", StringComparison.OrdinalIgnoreCase)))
+        {
+            Add(l);
+        }
+
+        try
+        {
+            Add(WinSpeech.SpeechRecognizer.SystemSpeechLanguage);
+        }
+        catch
+        {
+            // ignorar
+        }
+
+        Add(supported.FirstOrDefault(l => l.LanguageTag.Equals("en-US", StringComparison.OrdinalIgnoreCase)));
+        foreach (Language l in supported)
+        {
+            Add(l);
+        }
+
+        return result;
+    }
+
+    private void OnWinResultGenerated(
+        WinSpeech.SpeechContinuousRecognitionSession sender,
+        WinSpeech.SpeechContinuousRecognitionResultGeneratedEventArgs args)
+    {
+        if (_disposed)
         {
             return;
         }
 
-        if (e.Error is not null)
-        {
-            AppLog.Error("Reconhecimento de voz (completed)", e.Error);
-        }
+        WinSpeech.SpeechRecognitionResult result = args.Result;
+        string text = result.Text?.Trim() ?? string.Empty;
 
-        // Reinicia se parou inesperadamente.
-        if (!_disposed && _enabled)
+        try
         {
-            try
+            if (_dispatcher.IsDisposed)
             {
-                _restartTimer.Stop();
-                _restartTimer.Start();
+                HandleRecognized(text, result.Confidence == WinSpeech.SpeechRecognitionConfidence.Rejected);
+                return;
             }
-            catch
-            {
-                // ignore
-            }
+
+            _dispatcher.BeginInvoke(() =>
+                HandleRecognized(text, result.Confidence == WinSpeech.SpeechRecognitionConfidence.Rejected));
+        }
+        catch
+        {
+            // app encerrando
         }
     }
 
-    private void OnSpeechRecognized(object? sender, SpeechRecognizedEventArgs e)
+    private void OnWinSessionCompleted(
+        WinSpeech.SpeechContinuousRecognitionSession sender,
+        WinSpeech.SpeechContinuousRecognitionCompletedEventArgs args)
     {
-        if (_disposed || !_enabled)
+        if (_disposed || !_enabled || _activeEngine != "WinRT")
+        {
+            return;
+        }
+
+        ScheduleRestart($"Sessão de voz encerrada ({args.Status}). Reiniciando...");
+    }
+
+    private void OnSapiRecognized(object? sender, SpeechRecognizedEventArgs e)
+    {
+        if (_disposed)
         {
             return;
         }
 
         string text = e.Result?.Text?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return;
-        }
-
-        // Evita falsos positivos muito fracos.
         float confidence = e.Result?.Confidence ?? 0f;
-        if (confidence < 0.45f)
+
+        try
+        {
+            if (_dispatcher.IsDisposed)
+            {
+                HandleRecognized(text, confidence < 0.55f);
+                return;
+            }
+
+            _dispatcher.BeginInvoke(() => HandleRecognized(text, confidence < 0.55f));
+        }
+        catch
+        {
+            // app encerrando
+        }
+    }
+
+    private void OnSapiCompleted(object? sender, RecognizeCompletedEventArgs e)
+    {
+        if (_disposed || !_enabled || _activeEngine != "SAPI")
         {
             return;
         }
 
-        AppLog.Error("Comando de voz", new InvalidOperationException($"Reconhecido ({confidence:0.00}): {text}"));
+        ScheduleRestart("Sessão de voz finalizada. Reiniciando...");
+    }
+
+    private void ScheduleRestart(string message)
+    {
+        if (_disposed || !_enabled)
+        {
+            return;
+        }
+
+        _listening = false;
+        _activeEngine = "";
+        Report(message);
+
+        try
+        {
+            if (!_dispatcher.IsDisposed)
+            {
+                _dispatcher.BeginInvoke(() =>
+                {
+                    if (!_disposed && _enabled)
+                    {
+                        _restartTimer.Start();
+                    }
+                });
+            }
+        }
+        catch
+        {
+            // app encerrando
+        }
+    }
+
+    private void HandleRecognized(string text, bool rejected)
+    {
+        if (_disposed || !_enabled || string.IsNullOrWhiteSpace(text) || rejected)
+        {
+            return;
+        }
+
+        if (DateTime.Now - _lastTriggerAt < TimeSpan.FromSeconds(2))
+        {
+            return;
+        }
+
+        AppLog.Voice($"Reconhecido: {text}");
 
         VoiceCommandResult result = VoiceCommandProcessor.TryExecute(text);
         if (!string.IsNullOrWhiteSpace(result.Feedback))
         {
+            _lastTriggerAt = DateTime.Now;
             _speaker.Speak(result.Feedback);
             Report(result.Feedback);
             return;
@@ -226,14 +411,15 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
         if (!string.IsNullOrWhiteSpace(result.QuestionForAi))
         {
+            _lastTriggerAt = DateTime.Now;
             HandleAiQuestion(result.QuestionForAi);
             return;
         }
 
-        // Se dictation capturou algo que parece pergunta, manda pra IA; senão ignora.
         string lower = text.ToLowerInvariant();
         if (lower.Contains("pergunta") || lower.Contains("pesquisa") || text.Contains('?'))
         {
+            _lastTriggerAt = DateTime.Now;
             HandleAiQuestion(text);
         }
     }
@@ -277,6 +463,8 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
     private void Report(string message)
     {
+        AppLog.Voice(message);
+
         try
         {
             if (_dispatcher.IsDisposed)
@@ -289,7 +477,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
         }
         catch
         {
-            // ignore
+            // ignorar
         }
     }
 
@@ -298,35 +486,68 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _restartTimer.Stop();
         StopEngineOnly();
         _listening = false;
+        _activeEngine = "";
         Report(message);
     }
 
     private void StopEngineOnly()
     {
-        SpeechRecognitionEngine? engine = Interlocked.Exchange(ref _engine, null);
-        if (engine is null)
+        WinSpeech.SpeechRecognizer? win = Interlocked.Exchange(ref _winRecognizer, null);
+        if (win is not null)
+        {
+            try
+            {
+                win.ContinuousRecognitionSession.ResultGenerated -= OnWinResultGenerated;
+                win.ContinuousRecognitionSession.Completed -= OnWinSessionCompleted;
+                win.ContinuousRecognitionSession.CancelAsync().AsTask().GetAwaiter().GetResult();
+            }
+            catch
+            {
+                // ignorar
+            }
+
+            TryDisposeWin(win);
+        }
+
+        SpeechRecognitionEngine? sapi = Interlocked.Exchange(ref _sapiRecognizer, null);
+        if (sapi is not null)
+        {
+            try
+            {
+                sapi.SpeechRecognized -= OnSapiRecognized;
+                sapi.RecognizeCompleted -= OnSapiCompleted;
+                sapi.RecognizeAsyncCancel();
+            }
+            catch
+            {
+                // ignorar
+            }
+
+            try
+            {
+                sapi.Dispose();
+            }
+            catch
+            {
+                // ignorar
+            }
+        }
+    }
+
+    private static void TryDisposeWin(WinSpeech.SpeechRecognizer? rec)
+    {
+        if (rec is null)
         {
             return;
         }
 
         try
         {
-            engine.RecognizeAsyncCancel();
+            rec.Dispose();
         }
         catch
         {
-            // ignore
-        }
-
-        try
-        {
-            engine.SpeechRecognized -= OnSpeechRecognized;
-            engine.RecognizeCompleted -= OnRecognizeCompleted;
-            engine.Dispose();
-        }
-        catch
-        {
-            // ignore
+            // ignorar
         }
     }
 
