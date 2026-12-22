@@ -585,7 +585,6 @@ internal sealed class VoiceCommandMonitor : IDisposable
             if (captured is null || string.IsNullOrWhiteSpace(captured.Text))
             {
                 const string retry = "Não entendi. Diga o nome de chamada e repita o pedido.";
-                AppLog.Voice(retry);
                 _speaker.Speak(retry);
                 Report(retry);
                 return;
