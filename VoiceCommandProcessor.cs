@@ -7,6 +7,13 @@ namespace RelogioDesktop;
 
 internal static class VoiceCommandProcessor
 {
+    private static readonly string[] OpenVerbs =
+    [
+        "abrir", "abre", "abra", "abram", "open",
+        "iniciar", "inicie", "inicia", "start",
+        "executar", "execute", "rode", "rodar"
+    ];
+
     public static VoiceCommandResult TryExecute(string rawText)
     {
         string text = Normalize(rawText);
@@ -15,27 +22,33 @@ internal static class VoiceCommandProcessor
             return new VoiceCommandResult();
         }
 
-        if (IsGreeting(text))
+        string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        bool openIntent = words.Any(word => OpenVerbs.Contains(word, StringComparer.Ordinal));
+
+        if (IsGreeting(words))
         {
             return new VoiceCommandResult { Feedback = "Olá. Pode pedir para abrir bloco de notas, Google Chrome, Microsoft Edge, ou fazer uma pergunta." };
         }
 
-        if (ContainsAny(text, "que horas", "que hora", "horas sao", "hora atual"))
+        if (ContainsAny(text, "que horas", "que hora", "horas sao", "hora atual", "diga as horas"))
         {
             return new VoiceCommandResult { Feedback = $"Agora são {DateTime.Now:HH:mm}." };
         }
 
-        if (ContainsAny(text, "abrir bloco de notas", "abrir notepad", "abra bloco de notas", "abra notepad", "bloco de notas"))
+        // Só abre um app quando há intenção explícita de abrir + o nome do app.
+        // Nomes soltos ("chrome", "edge", "google chrome") não disparam nada,
+        // evitando que ruído force uma correspondência na gramática e abra abas.
+        if (openIntent && ContainsAny(text, "bloco de notas", "notepad"))
         {
             return Start("notepad.exe", null, "Abrindo o Bloco de Notas.");
         }
 
-        if (ContainsAny(text, "abrir google chrome", "abra google chrome", "abrir chrome", "abra chrome", "google chrome", "chrome"))
+        if (openIntent && ContainsAny(text, "google chrome", "chrome"))
         {
             return StartBrowser("chrome", "https://www.google.com", "Abrindo o Google Chrome.");
         }
 
-        if (ContainsAny(text, "abrir microsoft edge", "abra microsoft edge", "abrir edge", "abra edge", "microsoft edge", "edge"))
+        if (openIntent && ContainsAny(text, "microsoft edge", "edge"))
         {
             return StartBrowser("msedge", "https://www.google.com", "Abrindo o Microsoft Edge.");
         }
@@ -154,9 +167,15 @@ internal static class VoiceCommandProcessor
         return false;
     }
 
-    private static bool IsGreeting(string text)
+    private static bool IsGreeting(string[] words)
     {
-        return ContainsAny(text, "oi", "ola", "bom dia", "boa tarde", "boa noite", "ei assistente");
+        if (words.Length > 3)
+        {
+            return false;
+        }
+
+        return ContainsAny(string.Join(' ', words), "oi", "ola", "bom dia", "boa tarde", "boa noite", "ei assistente")
+               && words.Any(w => w is "oi" or "ola" or "bom" or "boa" or "ei");
     }
 
     private static bool ContainsAny(string text, params string[] terms)

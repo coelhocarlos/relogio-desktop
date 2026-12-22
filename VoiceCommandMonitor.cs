@@ -104,7 +104,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
     private string WakeWord =>
         string.IsNullOrWhiteSpace(_settings.VoiceWakeWord)
-            ? "bill"
+            ? "computador"
             : _settings.VoiceWakeWord.Trim().ToLowerInvariant();
 
     private IEnumerable<string> WakePhrases()
@@ -116,6 +116,12 @@ internal sealed class VoiceCommandMonitor : IDisposable
         }
     }
 
+    /// <summary>
+    /// Gramática da escuta contínua: APENAS o nome de chamada (sozinho ou seguido de um comando).
+    /// Comandos soltos não entram na gramática contínua, para que ruído/TV não seja
+    /// forçado a virar "abra chrome"/"abra edge" e abrir abas sem querer.
+    /// Após ouvir o nome de chamada, o pedido é capturado em uma única escuta livre.
+    /// </summary>
     private string[] BuildRecognitionPhrases()
     {
         var phrases = new List<string>();
@@ -124,7 +130,6 @@ internal sealed class VoiceCommandMonitor : IDisposable
             phrases.Add(wake);
         }
 
-        phrases.AddRange(CommandPhrases);
         foreach (string command in CommandPhrases)
         {
             phrases.Add($"{WakeWord} {command}");
@@ -238,7 +243,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
                     WinSpeech.SpeechRecognitionCompilationResult compilation =
                         recognizer.CompileConstraintsAsync().AsTask().GetAwaiter().GetResult();
 
-                    AppLog.Voice($"[WinRT] {language.LanguageTag}: compilação {compilation.Status} (lista de comandos)");
+                    AppLog.Voice($"[WinRT] {language.LanguageTag}: compilação {compilation.Status} (somente nome de chamada)");
 
                     if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
                     {
@@ -514,54 +519,111 @@ internal sealed class VoiceCommandMonitor : IDisposable
             _unmatchedTimer.Stop();
         }
 
-        // Se o nome de chamada veio junto com o pedido ("computador abrir bloco de notas"),
-        // remove o nome e executa; se veio sozinho, responde "Aguardando o pedido." e
-        // mantém a mesma sessão contínua ativa (sem parar/recompilar o microfone).
+        // Somente o nome de chamada autoriza uma ação. "computador" sozinho responde
+        // "Aguardando o pedido." e abre uma captura única para o comando/pergunta;
+        // "computador abrir bloco de notas" executa direto.
         if (TryStripWakeWord(text, out string remainder))
         {
             _lastTriggerAt = DateTime.Now;
             if (string.IsNullOrWhiteSpace(remainder))
             {
-                StartAwaitingCommand();
+                _ = StartAwaitingCommandAsync();
+            }
+            else if (lowConfidence)
+            {
+                AppLog.Voice($"Ignorado pedido de baixa confiança: \"{text}\"");
             }
             else
             {
-                ProcessPhrase(remainder, lowConfidence, fromWakeWord: true, awaiting: true);
+                ProcessPhrase(remainder, fromWakeWord: true, awaiting: true);
             }
 
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(text))
+        if (!string.IsNullOrWhiteSpace(text))
         {
-            return;
+            AppLog.Voice($"Ignorado sem nome de chamada: \"{text}\"");
         }
-
-        // Sem nome de chamada: só aceita comandos claros (confiança não-baixa)
-        // para evitar que ruído/TV abra navegadores sozinho.
-        if (lowConfidence)
-        {
-            AppLog.Voice($"Ignorado por baixa confiança/sem nome de chamada: \"{text}\"");
-            if (awaiting)
-            {
-                _speaker.Speak("Não entendi. Repita o pedido.");
-                Report("Não entendi. Repita o pedido após dizer o nome de chamada.");
-            }
-
-            return;
-        }
-
-        ProcessPhrase(text, lowConfidence: false, fromWakeWord: awaiting || fromWakeWord, awaiting: awaiting);
     }
 
-    private void StartAwaitingCommand()
+    /// <summary>
+    /// Após ouvir o nome de chamada, fala "Aguardando o pedido." e captura uma única
+    /// frase livre (comando ou pergunta). Se não entender, volta a aguardar o nome.
+    /// </summary>
+    private async Task StartAwaitingCommandAsync()
     {
+        if (_disposed || !_enabled || _capturing)
+        {
+            return;
+        }
+
+        _capturing = true;
         _awaitingCommandUntil = DateTime.Now.AddSeconds(12);
         _sawUnmatchedSpeech = false;
         _unmatchedTimer.Stop();
-        const string prompt = "Em que posso lhe Servir.";
+        _listening = false;
+        _activeEngine = "";
+        _restartTimer.Stop();
+        StopEngineOnly();
+
+        const string prompt = "Aguardando o pedido.";
         Report(prompt);
         _speaker.Speak(prompt);
+
+        try
+        {
+            Language language = BuildWinRtCandidates(WinSpeech.SpeechRecognizer.SupportedGrammarLanguages).FirstOrDefault()
+                ?? WinSpeech.SpeechRecognizer.SystemSpeechLanguage
+                ?? new Language("pt-BR");
+
+            CapturedSpeech? captured = await TryCaptureTopicAsync(
+                language, WinSpeech.SpeechRecognitionScenario.WebSearch, "pedido", 10);
+            captured ??= await TryCaptureTopicAsync(
+                language, WinSpeech.SpeechRecognitionScenario.Dictation, "pedido", 7);
+
+            if (captured is null || string.IsNullOrWhiteSpace(captured.Text))
+            {
+                const string retry = "Não entendi. Diga o nome de chamada e repita o pedido.";
+                AppLog.Voice(retry);
+                _speaker.Speak(retry);
+                Report(retry);
+                return;
+            }
+
+            if (captured.LowConfidence)
+            {
+                AppLog.Voice($"Ignorado pedido de baixa confiança: \"{captured.Text}\"");
+                const string retry = "Não entendi. Repita o pedido após dizer o nome de chamada.";
+                _speaker.Speak(retry);
+                Report(retry);
+                return;
+            }
+
+            string phrase = captured.Text;
+            if (_dispatcher.IsDisposed)
+            {
+                ProcessPhrase(phrase, fromWakeWord: true, awaiting: true);
+            }
+            else
+            {
+                _dispatcher.BeginInvoke(() => ProcessPhrase(phrase, fromWakeWord: true, awaiting: true));
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Capturar pedido por voz", ex);
+            Report("Não foi possível ouvir o pedido. Voltando a aguardar o nome de chamada.");
+        }
+        finally
+        {
+            _capturing = false;
+            _awaitingCommandUntil = DateTime.MinValue;
+            if (!_disposed && _enabled)
+            {
+                _restartTimer.Start();
+            }
+        }
     }
 
     private void NoteUnmatchedSpeech()
@@ -576,7 +638,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _unmatchedTimer.Start();
     }
 
-    private void ProcessPhrase(string text, bool lowConfidence = false, bool fromWakeWord = false, bool awaiting = false)
+    private void ProcessPhrase(string text, bool fromWakeWord = false, bool awaiting = false)
     {
         if (IsQuestionTrigger(text))
         {
@@ -588,12 +650,6 @@ internal sealed class VoiceCommandMonitor : IDisposable
         VoiceCommandResult result = VoiceCommandProcessor.TryExecute(text);
         if (!string.IsNullOrWhiteSpace(result.Feedback))
         {
-            if (lowConfidence && !fromWakeWord)
-            {
-                AppLog.Voice($"Ignorado comando de baixa confiança: \"{text}\"");
-                return;
-            }
-
             _lastTriggerAt = DateTime.Now;
             _speaker.Speak(result.Feedback);
             Report(result.Feedback);
@@ -602,19 +658,13 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
         if (!string.IsNullOrWhiteSpace(result.QuestionForAi))
         {
-            if (lowConfidence && !fromWakeWord)
-            {
-                AppLog.Voice($"Ignorada pergunta de baixa confiança: \"{text}\"");
-                return;
-            }
-
             _lastTriggerAt = DateTime.Now;
             HandleAiQuestion(result.QuestionForAi);
             return;
         }
 
-        string lower = text.ToLowerInvariant();
-        if (lower.Contains("pergunta") || lower.Contains("pesquisa") || text.Contains('?'))
+        // Após o nome de chamada, qualquer frase livre é tratada como pergunta para a IA.
+        if (fromWakeWord && !string.IsNullOrWhiteSpace(text))
         {
             _lastTriggerAt = DateTime.Now;
             HandleAiQuestion(text);
@@ -744,10 +794,12 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
             Report("Pode falar sua pergunta agora...");
 
-            string? question = await TryCaptureTopicAsync(
+            CapturedSpeech? captured = await TryCaptureTopicAsync(
                 language, WinSpeech.SpeechRecognitionScenario.WebSearch, "webSearch", 10);
-            question ??= await TryCaptureTopicAsync(
+            captured ??= await TryCaptureTopicAsync(
                 language, WinSpeech.SpeechRecognitionScenario.Dictation, "dictation", 10);
+
+            string? question = captured is null || captured.LowConfidence ? null : captured.Text;
 
             if (!string.IsNullOrWhiteSpace(question))
             {
@@ -775,7 +827,9 @@ internal sealed class VoiceCommandMonitor : IDisposable
         }
     }
 
-    private static async Task<string?> TryCaptureTopicAsync(
+    private sealed record CapturedSpeech(string Text, bool LowConfidence);
+
+    private static async Task<CapturedSpeech?> TryCaptureTopicAsync(
         Language language, WinSpeech.SpeechRecognitionScenario scenario, string name, int seconds)
     {
         WinSpeech.SpeechRecognizer? recognizer = null;
@@ -789,7 +843,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
             WinSpeech.SpeechRecognitionCompilationResult compilation =
                 await recognizer.CompileConstraintsAsync();
-            AppLog.Voice($"[Pergunta] {name}: compilação {compilation.Status}");
+            AppLog.Voice($"[Captura] {name}: compilação {compilation.Status}");
             if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
             {
                 return null;
@@ -800,20 +854,25 @@ internal sealed class VoiceCommandMonitor : IDisposable
                 await recognizer.RecognizeAsync().AsTask(cts.Token);
 
             string text = result.Text?.Trim() ?? string.Empty;
-            AppLog.Voice($"[Pergunta] {name}: reconhecido \"{text}\" (status {result.Status})");
-            return result.Status == WinSpeech.SpeechRecognitionResultStatus.Success &&
-                   !string.IsNullOrWhiteSpace(text)
-                ? text
-                : null;
+            AppLog.Voice($"[Captura] {name}: reconhecido \"{text}\" (confiança {result.Confidence}, status {result.Status})");
+            if (result.Status != WinSpeech.SpeechRecognitionResultStatus.Success ||
+                string.IsNullOrWhiteSpace(text) ||
+                result.Confidence == WinSpeech.SpeechRecognitionConfidence.Rejected)
+            {
+                return null;
+            }
+
+            bool low = result.Confidence == WinSpeech.SpeechRecognitionConfidence.Low;
+            return new CapturedSpeech(text, low);
         }
         catch (OperationCanceledException)
         {
-            AppLog.Voice($"[Pergunta] {name}: tempo esgotado.");
+            AppLog.Voice($"[Captura] {name}: tempo esgotado.");
             return null;
         }
         catch (Exception ex)
         {
-            AppLog.Error($"Capturar pergunta ({name})", ex);
+            AppLog.Error($"Capturar fala ({name})", ex);
             return null;
         }
         finally
