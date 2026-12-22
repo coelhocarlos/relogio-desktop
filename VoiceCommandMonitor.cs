@@ -47,6 +47,8 @@ internal sealed class VoiceCommandMonitor : IDisposable
     private readonly Timer _restartTimer;
     private readonly Timer _watchdogTimer;
     private WinSpeech.SpeechRecognizer? _winRecognizer;
+    private WinSpeech.SpeechRecognizer? _dictationRecognizer;
+    private bool _dictationCompiled;
     private SpeechRecognitionEngine? _sapiRecognizer;
     private bool _enabled;
     private bool _disposed;
@@ -78,6 +80,17 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _watchdogTimer = new Timer { Interval = 15_000 };
         _watchdogTimer.Tick += (_, _) => CheckWatchdog();
         _watchdogTimer.Start();
+
+        // Pré-compila o ditado de uma frase para não haver atraso quando o usuário
+        // falar o pedido logo após o nome de chamada.
+        try
+        {
+            _dispatcher.BeginInvoke(async () => await PrepareDictationAsync());
+        }
+        catch
+        {
+            // app encerrando
+        }
     }
 
     private string WakeWord =>
@@ -610,6 +623,64 @@ internal sealed class VoiceCommandMonitor : IDisposable
     /// Captura uma única frase em ditado livre para enviar como pergunta à IA.
     /// A escuta contínua de comandos é pausada durante a captura para não competir pelo microfone.
     /// </summary>
+    private async Task PrepareDictationAsync()
+    {
+        if (_disposed || _dictationCompiled)
+        {
+            return;
+        }
+
+        try
+        {
+            Language language = BuildWinRtCandidates(WinSpeech.SpeechRecognizer.SupportedGrammarLanguages).FirstOrDefault()
+                ?? WinSpeech.SpeechRecognizer.SystemSpeechLanguage
+                ?? new Language("pt-BR");
+
+            WinSpeech.SpeechRecognizer recognizer = new(language);
+            recognizer.Timeouts.InitialSilenceTimeout = TimeSpan.FromSeconds(8);
+            recognizer.Timeouts.EndSilenceTimeout = TimeSpan.FromMilliseconds(450);
+            recognizer.Timeouts.BabbleTimeout = TimeSpan.Zero;
+            recognizer.Constraints.Add(
+                new WinSpeech.SpeechRecognitionTopicConstraint(
+                    WinSpeech.SpeechRecognitionScenario.Dictation, "freeSpeech"));
+
+            WinSpeech.SpeechRecognitionCompilationResult compilation = await recognizer.CompileConstraintsAsync();
+            AppLog.Voice($"[Ditado] {language.LanguageTag}: pré-compilação {compilation.Status}");
+
+            if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
+            {
+                TryDisposeWin(recognizer);
+                return;
+            }
+
+            _dictationRecognizer = recognizer;
+            _dictationCompiled = true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Pré-compilar ditado", ex);
+            _dictationCompiled = false;
+        }
+    }
+
+    private async Task<WinSpeech.SpeechRecognizer?> GetDictationRecognizerAsync()
+    {
+        if (_dictationCompiled && _dictationRecognizer is not null)
+        {
+            return _dictationRecognizer;
+        }
+
+        await PrepareDictationAsync();
+        return _dictationCompiled ? _dictationRecognizer : null;
+    }
+
+    private void InvalidateDictation()
+    {
+        WinSpeech.SpeechRecognizer? rec = Interlocked.Exchange(ref _dictationRecognizer, null);
+        _dictationCompiled = false;
+        TryDisposeWin(rec);
+    }
+
     private async Task StartVoiceQuestionAsync()
     {
         if (_disposed || !_enabled || _capturing)
@@ -623,7 +694,6 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _restartTimer.Stop();
         StopEngineOnly();
 
-        WinSpeech.SpeechRecognizer? recognizer = null;
         try
         {
             if (!_settings.AiEnabled || !_ai.IsConfigured)
@@ -634,19 +704,9 @@ internal sealed class VoiceCommandMonitor : IDisposable
                 return;
             }
 
-            Language language = BuildWinRtCandidates(WinSpeech.SpeechRecognizer.SupportedGrammarLanguages).FirstOrDefault()
-                ?? WinSpeech.SpeechRecognizer.SystemSpeechLanguage
-                ?? new Language("pt-BR");
-
             Report("Pode falar sua pergunta agora...");
-            recognizer = new WinSpeech.SpeechRecognizer(language);
-            recognizer.Constraints.Add(
-                new WinSpeech.SpeechRecognitionTopicConstraint(
-                    WinSpeech.SpeechRecognitionScenario.Dictation, "aiQuestion"));
-
-            WinSpeech.SpeechRecognitionCompilationResult compilation = await recognizer.CompileConstraintsAsync();
-            AppLog.Voice($"[Ditado] {language.LanguageTag}: compilação {compilation.Status}");
-            if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
+            WinSpeech.SpeechRecognizer? recognizer = await GetDictationRecognizerAsync();
+            if (recognizer is null)
             {
                 const string msg = "Ditado de pergunta indisponível neste Windows. Use o menu Perguntar para a IA.";
                 Report(msg);
@@ -677,11 +737,11 @@ internal sealed class VoiceCommandMonitor : IDisposable
         catch (Exception ex)
         {
             AppLog.Error("Capturar pergunta por voz", ex);
+            InvalidateDictation();
             Report("Falha ao ouvir a pergunta (veja o log).");
         }
         finally
         {
-            TryDisposeWin(recognizer);
             _capturing = false;
             if (!_disposed && _enabled)
             {
@@ -691,7 +751,9 @@ internal sealed class VoiceCommandMonitor : IDisposable
     }
 
     /// <summary>
-    /// Após ouvir o nome de chamada, responde em voz alta e captura um único pedido.
+    /// Após ouvir o nome de chamada, responde em voz alta e captura um único pedido em
+    /// ditado livre (pré-compilado, sem atraso de compilação). Comandos e perguntas livres
+    /// são processados da mesma forma; se nada for entendido, volta a aguardar o nome.
     /// </summary>
     private async Task StartCommandCaptureAsync()
     {
@@ -706,37 +768,17 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _restartTimer.Stop();
         StopEngineOnly();
 
-        WinSpeech.SpeechRecognizer? recognizer = null;
         try
         {
             const string prompt = "Aguardando o pedido.";
             Report(prompt);
             _speaker.Speak(prompt);
-            await Task.Delay(2200);
+            await Task.Delay(1100);
 
-            Language language = BuildWinRtCandidates(WinSpeech.SpeechRecognizer.SupportedGrammarLanguages).FirstOrDefault()
-                ?? WinSpeech.SpeechRecognizer.SystemSpeechLanguage
-                ?? new Language("pt-BR");
-
-            recognizer = new WinSpeech.SpeechRecognizer(language);
-            recognizer.Timeouts.InitialSilenceTimeout = TimeSpan.FromSeconds(12);
-            recognizer.Timeouts.EndSilenceTimeout = TimeSpan.FromMilliseconds(500);
-            recognizer.Timeouts.BabbleTimeout = TimeSpan.Zero;
-
-            // Mesma lista do reconocimento contínuo: mais estável que ditado neste Windows.
-            string[] phrases = CommandPhrases
-                .Concat(QuestionTriggerTerms)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-            recognizer.Constraints.Add(new WinSpeech.SpeechRecognitionListConstraint(phrases, "commandedPhrases"));
-
-            WinSpeech.SpeechRecognitionCompilationResult compilation =
-                await recognizer.CompileConstraintsAsync();
-
-            AppLog.Voice($"[Pedido] {language.LanguageTag}: compilação {compilation.Status} (lista de comandos)");
-            if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
+            WinSpeech.SpeechRecognizer? recognizer = await GetDictationRecognizerAsync();
+            if (recognizer is null)
             {
-                Report("Não foi possível ouvir o pedido. Tente novamente.");
+                Report("Não foi possível abrir o microfone para o pedido. Chame novamente.");
                 return;
             }
 
@@ -746,23 +788,11 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
             string phrase = result.Text?.Trim() ?? string.Empty;
             AppLog.Voice($"[Pedido] Reconhecido: \"{phrase}\" (confiança {result.Confidence}, status {result.Status})");
-            TryDisposeWin(recognizer);
-            recognizer = null;
 
-            if (!string.IsNullOrWhiteSpace(phrase) &&
-                result.Status == WinSpeech.SpeechRecognitionResultStatus.Success &&
-                result.Confidence != WinSpeech.SpeechRecognitionConfidence.Rejected)
+            if (result.Status == WinSpeech.SpeechRecognitionResultStatus.Success &&
+                !string.IsNullOrWhiteSpace(phrase))
             {
                 HandleRecognized(phrase, false, ignoreCooldown: true);
-                return;
-            }
-
-            // Não era um comando da lista: tenta ditado único para frases livres/perguntas.
-            // Como é uma captura curta e separada, não afeta a estabilidade da escuta contínua.
-            string? freeText = await TryCaptureDictationOnceAsync(language, 10);
-            if (!string.IsNullOrWhiteSpace(freeText))
-            {
-                HandleRecognized(freeText, false, ignoreCooldown: true);
                 return;
             }
 
@@ -772,71 +802,21 @@ internal sealed class VoiceCommandMonitor : IDisposable
         catch (OperationCanceledException)
         {
             AppLog.Voice("[Pedido] Tempo esgotado aguardando o pedido.");
+            Report("Fico aguardando você dizer o nome de chamada.");
         }
         catch (Exception ex)
         {
             AppLog.Error("Capturar pedido por voz", ex);
-            Report("Falha ao ouvir o pedido (veja o log).");
+            InvalidateDictation();
+            Report("Falha ao ouvir o pedido. Fico aguardando você chamar novamente.");
         }
         finally
         {
-            TryDisposeWin(recognizer);
             _capturing = false;
             if (!_disposed && _enabled)
             {
                 _restartTimer.Start();
             }
-        }
-    }
-
-    /// <summary>
-    /// Captura uma única frase em ditado livre (usada só como fallback de pedidos fora da lista).
-    /// </summary>
-    private async Task<string?> TryCaptureDictationOnceAsync(Language language, int seconds)
-    {
-        WinSpeech.SpeechRecognizer? recognizer = null;
-        try
-        {
-            recognizer = new WinSpeech.SpeechRecognizer(language);
-            recognizer.Timeouts.InitialSilenceTimeout = TimeSpan.FromSeconds(Math.Min(seconds, 8));
-            recognizer.Timeouts.EndSilenceTimeout = TimeSpan.FromMilliseconds(500);
-            recognizer.Timeouts.BabbleTimeout = TimeSpan.Zero;
-            recognizer.Constraints.Add(
-                new WinSpeech.SpeechRecognitionTopicConstraint(
-                    WinSpeech.SpeechRecognitionScenario.Dictation, "freeFallback"));
-
-            WinSpeech.SpeechRecognitionCompilationResult compilation =
-                await recognizer.CompileConstraintsAsync();
-            AppLog.Voice($"[Ditado livre] {language.LanguageTag}: compilação {compilation.Status}");
-            if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
-            {
-                return null;
-            }
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
-            WinSpeech.SpeechRecognitionResult result =
-                await recognizer.RecognizeAsync().AsTask(cts.Token);
-
-            string text = result.Text?.Trim() ?? string.Empty;
-            AppLog.Voice($"[Ditado livre] Reconhecido: \"{text}\" (status {result.Status})");
-            return result.Status == WinSpeech.SpeechRecognitionResultStatus.Success &&
-                   !string.IsNullOrWhiteSpace(text)
-                ? text
-                : null;
-        }
-        catch (OperationCanceledException)
-        {
-            AppLog.Voice("[Ditado livre] Tempo esgotado aguardando fala.");
-            return null;
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("Capturar fala livre", ex);
-            return null;
-        }
-        finally
-        {
-            TryDisposeWin(recognizer);
         }
     }
 
@@ -982,5 +962,6 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _watchdogTimer.Stop();
         _watchdogTimer.Dispose();
         StopEngineOnly();
+        InvalidateDictation();
     }
 }
