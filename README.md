@@ -153,13 +153,22 @@ Exemplo:
   "AiProvider": "None",
   "AiApiKey": null,
   "AiEndpoint": null,
-  "AiModel": "meta/llama-3.1-8b-instruct"
+  "AiModel": "nvidia/nemotron-3.5-lightning-30b-a3b"
 }
 ```
 
 Os modos de fundo são `Gradient`, `WindowsWallpaper`, `Image` e `Video`. `SelectedMonitor` é o nome do dispositivo do monitor (por exemplo, `\\.\DISPLAY1`); `null` significa todos os monitores. `AiProvider` pode ser `None`, `Nvidia` ou `OpenAiCompatible`. O arquivo é criado/atualizado automaticamente pelas opções da bandeja. Para voltar às configurações originais, feche o aplicativo e apague esse arquivo.
 
-Para NVIDIA NIM, use `AiProvider = Nvidia` e deixe o endpoint em branco (`null`) para usar `https://integrate.api.nvidia.com/v1/chat/completions`. A chave deve ser obtida diretamente da NVIDIA; o aplicativo não fornece uma chave gratuita.
+### Chave NVIDIA NIM
+1. Crie/entre na conta e gere a chave em **https://build.nvidia.com/settings/api-keys** (ou clique em *Get API Key* em qualquer modelo em https://build.nvidia.com/). A chave começa com `nvapi-`.
+2. No app: bandeja → **Voz e IA → Configurar voz e IA...**:
+   - Marque **Ativar modo IA para perguntas**;
+   - Provedor: **NVIDIA NIM (build.nvidia.com)**;
+   - Chave API: cole a chave `nvapi-...`;
+   - Endpoint: `https://integrate.api.nvidia.com/v1` (o app completa `/chat/completions`);
+   - Modelo: um **modelo de chat/instruct ativo**, por exemplo `nvidia/nemotron-3.5-lightning-30b-a3b` (confira a lista em https://build.nvidia.com/models).
+3. Não use modelos de tradução/embedding (como `nvidia/riva-translate-4b-instruct-v2`) nem modelos descontinuados (como `meta/llama-3.1-8b-instruct`, encerrado em 2026-08-26): isso retorna 404/410.
+4. A chave fica salva em texto puro em `config.json`; não compartilhe esse arquivo.
 
 A inicialização automática não fica nesse arquivo: ela usa a chave do usuário no registro do Windows.
 

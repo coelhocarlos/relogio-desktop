@@ -55,7 +55,7 @@ internal sealed class VoiceAiDialog : Form
             Location = new Point(120, 138),
             Size = new Size(280, 28)
         };
-        _provider.Items.AddRange(new object[] { "Desativado", "NVIDIA (API grátis / NIM)", "Compatível OpenAI (endpoint customizado)" });
+        _provider.Items.AddRange(new object[] { "Desativado", "NVIDIA NIM (build.nvidia.com)", "Compatível OpenAI (endpoint customizado)" });
         _provider.SelectedIndex = settings.AiProvider switch
         {
             AiProviderKind.Nvidia => 1,
@@ -94,8 +94,8 @@ internal sealed class VoiceAiDialog : Form
         {
             Location = new Point(120, 274),
             Size = new Size(470, 28),
-            Text = settings.AiModel ?? "meta/llama-3.1-8b-instruct",
-            PlaceholderText = "meta/llama-3.1-8b-instruct"
+            Text = settings.AiModel ?? "nvidia/nemotron-3.5-lightning-30b-a3b",
+            PlaceholderText = "nvidia/nemotron-3.5-lightning-30b-a3b"
         };
 
         var hint = new Label
@@ -104,7 +104,7 @@ internal sealed class VoiceAiDialog : Form
             Location = new Point(120, 308),
             Size = new Size(470, 34),
             ForeColor = Color.DimGray,
-            Text = "A chave é salva localmente em config.json. Para NVIDIA, crie uma chave em build.nvidia.com."
+            Text = "Chave: https://build.nvidia.com/settings/api-keys | Endpoint: https://integrate.api.nvidia.com/v1 | Modelo de chat ativo (não use riva-translate)."
         };
 
         var save = new Button

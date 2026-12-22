@@ -43,7 +43,7 @@ internal sealed class AiResponder
 
         string endpoint = ResolveEndpoint();
         string model = string.IsNullOrWhiteSpace(_settings.AiModel)
-            ? "meta/llama-3.1-8b-instruct"
+            ? "nvidia/nemotron-3.5-lightning-30b-a3b"
             : _settings.AiModel.Trim();
 
         var payload = new
@@ -51,11 +51,11 @@ internal sealed class AiResponder
             model,
             messages = new object[]
             {
-                new { role = "system", content = "Você é um assistente local do Windows. Responda em português do Brasil, de forma curta e objetiva." },
+                new { role = "system", content = "Você é um assistente local do Windows. Responda em português do Brasil, de forma curta e objetiva, em até 2 frases." },
                 new { role = "user", content = question }
             },
             temperature = 0.2,
-            max_tokens = 350
+            max_tokens = 800
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
@@ -69,7 +69,14 @@ internal sealed class AiResponder
         if (!response.IsSuccessStatusCode)
         {
             AppLog.Error($"IA HTTP {(int)response.StatusCode}", new InvalidOperationException(TrimForLog(body)));
-            return $"A IA retornou erro {(int)response.StatusCode}. Verifique a chave, modelo e endpoint.";
+            int status = (int)response.StatusCode;
+            string detail = status is 404 or 410
+                ? $"O modelo '{model}' não está disponível (HTTP {status}). Escolha um modelo de chat ativo em build.nvidia.com."
+                : status == 401
+                    ? "A chave de API foi recusada (HTTP 401). Gere uma nova chave em build.nvidia.com/settings/api-keys."
+                    : $"A IA retornou erro {status}. Verifique a chave, modelo e endpoint.";
+
+            return detail;
         }
 
         try
@@ -101,18 +108,24 @@ internal sealed class AiResponder
 
     private string ResolveEndpoint()
     {
-        string endpoint = (_settings.AiEndpoint ?? string.Empty).Trim();
-        if (!string.IsNullOrWhiteSpace(endpoint))
+        string endpoint = (_settings.AiEndpoint ?? string.Empty).Trim().TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(endpoint))
         {
-            return endpoint;
+            return _settings.AiProvider switch
+            {
+                AiProviderKind.Nvidia => "https://integrate.api.nvidia.com/v1/chat/completions",
+                AiProviderKind.OpenAiCompatible => "https://api.openai.com/v1/chat/completions",
+                _ => "https://integrate.api.nvidia.com/v1/chat/completions"
+            };
         }
 
-        return _settings.AiProvider switch
+        // Se o usuário informou só a base (/v1), completa com /chat/completions.
+        if (endpoint.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
         {
-            AiProviderKind.Nvidia => "https://integrate.api.nvidia.com/v1/chat/completions",
-            AiProviderKind.OpenAiCompatible => "https://api.openai.com/v1/chat/completions",
-            _ => "https://integrate.api.nvidia.com/v1/chat/completions"
-        };
+            endpoint += "/chat/completions";
+        }
+
+        return endpoint;
     }
 
     private static string TrimForLog(string text)

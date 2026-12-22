@@ -41,7 +41,7 @@ internal sealed class AppSettings
     public AiProviderKind AiProvider { get; set; } = AiProviderKind.None;
     public string? AiApiKey { get; set; }
     public string? AiEndpoint { get; set; }
-    public string? AiModel { get; set; } = "meta/llama-3.1-8b-instruct";
+    public string? AiModel { get; set; } = "nvidia/nemotron-3.5-lightning-30b-a3b";
 
     [JsonIgnore]
     public bool HasWeatherLocation =>
