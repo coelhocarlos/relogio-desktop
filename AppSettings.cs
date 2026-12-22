@@ -37,6 +37,10 @@ internal sealed class AppSettings
 
     // Voz / IA
     public bool VoiceCommandsEnabled { get; set; } = false;
+    /// <summary>
+    /// Nome de chamada (wake word) antes do pedido, ex.: "computador".
+    /// </summary>
+    public string? VoiceWakeWord { get; set; } = "computador";
     public bool AiEnabled { get; set; } = false;
     public AiProviderKind AiProvider { get; set; } = AiProviderKind.None;
     public string? AiApiKey { get; set; }

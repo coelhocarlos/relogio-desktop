@@ -29,7 +29,7 @@ Overlay para Windows que desenha um relógio, métricas do computador e o clima 
 - Inicialização automática opcional junto com o Windows, sem privilégios de administrador.
 - Janela transparente ao mouse e sem ativação: pastas, ícones, área de trabalho e demais programas continuam funcionando normalmente.
 - Reorganização automática quando monitores são conectados/desconectados ou a resolução muda.
-- Monitor de voz opcional com reconhecimento local do Windows (WinRT `Windows.Media.SpeechRecognition`, com fallback SAPI): abre **Bloco de Notas**, **Google Chrome** ou **Microsoft Edge** por comando falado e envia perguntas faladas para a IA.
+- Monitor de voz opcional com reconhecimento local do Windows (WinRT `Windows.Media.SpeechRecognition`, com fallback SAPI): ativado pelo nome de chamada **"computador"** (configurável), responde "Aguardando o pedido.", abre **Bloco de Notas**, **Google Chrome** ou **Microsoft Edge** por comando falado e envia perguntas faladas para a IA.
 - Modo IA opcional para perguntas por voz ou pelo menu, com endpoint compatível OpenAI (inclui NVIDIA NIM). A resposta é falada com a voz do Windows.
 
 > **Nota sobre API "free":** não existe uma chave universal gratuita e ilimitada para IA/STT. O reconhecimento de comandos usa o reconhecedor local do Windows, sem API e sem custo. Para perguntas com IA, você precisa de uma chave/endpoint de um provedor (por exemplo, NVIDIA NIM ou OpenAI-compatible). O app não inclui nem compartilha chaves.
@@ -84,9 +84,9 @@ O aplicativo inicia minimizado, apenas com o ícone na bandeja do sistema.
   - **Todos os monitores**: volta a desenhar em todos os monitores conectados (padrão).
   - **Monitor 1**, **Monitor 2**, ...: mantém o overlay apenas naquele monitor; o principal aparece identificado. A escolha é salva e reaplicada ao reiniciar. Se o monitor escolhido for desconectado, o aplicativo volta automaticamente para **Todos os monitores**.
 - **Voz e IA**:
-  - **Monitor de voz (comandos)**: ativa/desativa a escuta pelo microfone. Diga, por exemplo: "abrir bloco de notas", "abrir Google Chrome", "abrir Microsoft Edge" ou "que horas são".
-  - **Configurar voz e IA...**: ajusta o provedor de IA, chave de API, endpoint e modelo. A chave fica salva localmente em `config.json`.
-  - **Perguntar para a IA...**: abre uma caixa para digitar a pergunta; a resposta é falada.
+  - **Monitor de voz (comandos)**: ativa/desativa a escuta pelo microfone. Por padrão, diga o nome de chamada **"computador"** (ou "ok computador", "ei computador"); o app responde **"Aguardando o pedido."** e então você diz o comando, por exemplo "abrir bloco de notas", "abrir Google Chrome", "abrir Microsoft Edge", "que horas são" ou "perguntar para a IA". Também funciona em uma frase só: "computador abrir bloco de notas". O nome de chamada pode ser alterado em **Configurar voz e IA...**.
+  - **Configurar voz e IA...**: ajusta o nome de chamada, provedor de IA, chave de API, endpoint e modelo. A chave fica salva localmente em `config.json`.
+  - **Perguntar para a IA...**: abre uma caixa para digitar a pergunta; a resposta é falada. Também é possível perguntar por voz dizendo "computador" → "perguntar para a IA" → sua pergunta.
 - **Falar a hora agora**: reproduz o anúncio na hora, para testar a voz sem esperar a próxima hora cheia.
 - **Iniciar com o Windows**: marca/desmarca a inicialização automática. Quando ativado, o relógio abre junto com o Windows, já minimizado na bandeja, sem janela e sem pedir senha de administrador.
 - **Fechar**: encerra o aplicativo por completo.
@@ -202,7 +202,7 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 - **Sem voz**: use **Falar a hora agora** na bandeja para testar. Verifique se há uma voz em português instalada, se o volume do sistema está ativo e se o dispositivo de saída correto está selecionado. Falhas de voz ficam registradas em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
 - **Clima errado ou indisponível**: defina a cidade manualmente em **Clima → Definir cidade...** e verifique a conexão com a internet.
 - **Não inicia com o Windows**: abra a bandeja e confira se **Iniciar com o Windows** está marcado. Se o executável foi movido, a opção é corrigida ao abrir o aplicativo; marque novamente se necessário.
-- **Monitor de voz não responde**: confirme que há um microfone padrão no Windows, que **Voz e IA → Monitor de voz (comandos)** está marcado e que o pacote de Fala/Reconhecimento de fala do Windows está instalado para pt-BR (Configurações > Hora e idioma > Idioma e região > Português (Brasil) > Opções > Fala > Baixar). Fale de forma clara: "abrir bloco de notas" ou "abrir google chrome". O status aparece em balão na bandeja; reconhecimentos e falhas são registrados em `%LOCALAPPDATA%\RelogioDesktop\voz.log` e `erros.log`.
+- **Monitor de voz não responde**: confirme que há um microfone padrão no Windows, que **Voz e IA → Monitor de voz (comandos)** está marcado e que o pacote de Fala/Reconhecimento de fala do Windows está instalado para pt-BR (Configurações > Hora e idioma > Idioma e região > Português (Brasil) > Opções > Fala > Baixar). Fale de forma clara: "computador", espere "Aguardando o pedido." e depois diga "abrir bloco de notas" ou "abrir google chrome". O status aparece em balão na bandeja; reconhecimentos e falhas são registrados em `%LOCALAPPDATA%\RelogioDesktop\voz.log` e `erros.log`.
 - **IA não responde**: verifique se **Voz e IA → Configurar voz e IA...** tem provedor, chave e modelo válidos. A chave não é fornecida pelo app; ela deve vir do seu provedor.
 - **Erros**: consulte o log em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
 

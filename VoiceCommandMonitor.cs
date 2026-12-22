@@ -6,8 +6,9 @@ using Timer = System.Windows.Forms.Timer;
 namespace RelogioDesktop;
 
 /// <summary>
-/// Monitor de comandos de voz. Tenta primeiro o motor moderno do Windows (WinRT,
-/// mesmo usado pelo VoiceNotepad da pasta Call) e cai para SAPI se indisponível.
+/// Monitor de comandos de voz. Usa o mesmo motor WinRT do VoiceNotepad (lista de comandos
+/// em reconhecimento contínuo, estável no Windows 10) e abre uma captura única de ditado
+/// quando o usuário pede para perguntar algo à IA. SAPI é usado apenas como fallback.
 /// </summary>
 internal sealed class VoiceCommandMonitor : IDisposable
 {
@@ -18,12 +19,26 @@ internal sealed class VoiceCommandMonitor : IDisposable
         "abrir notepad", "abre notepad", "abra notepad", "open notepad",
         "abrir microsoft edge", "abre microsoft edge", "abra microsoft edge",
         "abrir o microsoft edge", "abre o microsoft edge", "abra o microsoft edge",
-        "abrir edge", "abre edge", "abra edge", "abrir o edge", "open edge", "open microsoft edge",
+        "abrir edge", "abre edge", "abra edge", "abrir o edge", "abre o edge", "abra o edge",
+        "open edge", "open microsoft edge",
         "abrir google chrome", "abre google chrome", "abra google chrome",
         "abrir o google chrome", "abre o google chrome", "abra o google chrome",
-        "abrir chrome", "abre chrome", "abra chrome", "abrir o chrome", "open chrome", "open google chrome",
-        "que horas são", "que horas sao", "hora atual"
+        "abrir chrome", "abre chrome", "abra chrome", "abrir o chrome", "abre o chrome", "abra o chrome",
+        "open chrome", "open google chrome",
+        "que horas são", "que horas sao", "hora atual",
+        "perguntar para a ia", "perguntar pra ia", "pergunta para a ia", "pergunta pra ia",
+        "perguntar a ia", "fazer uma pergunta", "fazer pergunta", "ouvir pergunta",
+        "falar com a ia", "assistente pergunta"
     ];
+
+    private static readonly string[] QuestionTriggerTerms =
+    [
+        "perguntar para a ia", "perguntar pra ia", "pergunta para a ia", "pergunta pra ia",
+        "perguntar a ia", "fazer uma pergunta", "fazer pergunta", "ouvir pergunta",
+        "falar com a ia", "assistente pergunta"
+    ];
+
+    private static readonly string[] WakePrefixes = ["ok", "ei", "ola", "alo", "opa", "psiu"];
 
     private readonly AppSettings _settings;
     private readonly Control _dispatcher;
@@ -36,8 +51,10 @@ internal sealed class VoiceCommandMonitor : IDisposable
     private bool _disposed;
     private bool _starting;
     private bool _listening;
+    private bool _capturing;
     private string _activeEngine = "";
     private DateTime _lastTriggerAt = DateTime.MinValue;
+    private DateTime _lastRestartAt = DateTime.MinValue;
 
     public VoiceCommandMonitor(AppSettings settings, Control dispatcher, HourlySpeaker speaker)
     {
@@ -46,12 +63,43 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _speaker = speaker;
         _ai = new AiResponder(settings);
 
-        _restartTimer = new Timer { Interval = 1500 };
+        _restartTimer = new Timer { Interval = 2000 };
         _restartTimer.Tick += (_, _) =>
         {
             _restartTimer.Stop();
             EnsureStarted();
         };
+    }
+
+    private string WakeWord =>
+        string.IsNullOrWhiteSpace(_settings.VoiceWakeWord)
+            ? "computador"
+            : _settings.VoiceWakeWord.Trim().ToLowerInvariant();
+
+    private IEnumerable<string> WakePhrases()
+    {
+        yield return WakeWord;
+        foreach (string prefix in WakePrefixes)
+        {
+            yield return $"{prefix} {WakeWord}";
+        }
+    }
+
+    private string[] BuildRecognitionPhrases()
+    {
+        var phrases = new List<string>();
+        foreach (string wake in WakePhrases())
+        {
+            phrases.Add(wake);
+        }
+
+        phrases.AddRange(CommandPhrases);
+        foreach (string command in CommandPhrases)
+        {
+            phrases.Add($"{WakeWord} {command}");
+        }
+
+        return phrases.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     public event Action<string>? StatusChanged;
@@ -75,7 +123,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
     private void EnsureStarted()
     {
-        if (_disposed || !_enabled || _starting || _listening)
+        if (_disposed || !_enabled || _starting || _listening || _capturing)
         {
             return;
         }
@@ -128,43 +176,22 @@ internal sealed class VoiceCommandMonitor : IDisposable
                 try
                 {
                     recognizer = new WinSpeech.SpeechRecognizer(language);
-                    recognizer.Constraints.Add(new WinSpeech.SpeechRecognitionListConstraint(CommandPhrases, "appCommands"));
 
-                    // Tenta também reconhecimento livre para perguntas à IA. Se não compilar
-                    // (ex.: sem recurso de ditado), segue apenas com os comandos.
-                    try
-                    {
-                        recognizer.Constraints.Add(
-                            new WinSpeech.SpeechRecognitionTopicConstraint(
-                                WinSpeech.SpeechRecognitionScenario.Dictation, "aiQuestions"));
-                    }
-                    catch
-                    {
-                        // opcional
-                    }
+                    // Apenas lista de comandos na escuta contínua: idem ao VoiceNotepad.
+                    // Constraints de ditado contínuo (TopicConstraint) fazem o Windows 10
+                    // cancelar a sessão a cada poucos segundos nesta máquina.
+                    recognizer.Constraints.Add(new WinSpeech.SpeechRecognitionListConstraint(BuildRecognitionPhrases(), "appCommands"));
 
                     WinSpeech.SpeechRecognitionCompilationResult compilation =
                         recognizer.CompileConstraintsAsync().AsTask().GetAwaiter().GetResult();
 
-                    string constraintMode = "lista de comandos + ditado para IA";
+                    AppLog.Voice($"[WinRT] {language.LanguageTag}: compilação {compilation.Status} (lista de comandos)");
+
                     if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
                     {
-                        // Sem o tópico de ditado, tenta só a lista de comandos.
-                        while (recognizer.Constraints.Count > 1)
-                        {
-                            recognizer.Constraints.RemoveAt(recognizer.Constraints.Count - 1);
-                        }
-
-                        compilation = recognizer.CompileConstraintsAsync().AsTask().GetAwaiter().GetResult();
-                        constraintMode = "somente lista de comandos";
-                        if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
-                        {
-                            TryDisposeWin(recognizer);
-                            continue;
-                        }
+                        TryDisposeWin(recognizer);
+                        continue;
                     }
-
-                    AppLog.Voice($"[WinRT] {language.LanguageTag}: compilação {compilation.Status} ({constraintMode})");
 
                     recognizer.Timeouts.InitialSilenceTimeout = TimeSpan.FromSeconds(10);
                     recognizer.Timeouts.EndSilenceTimeout = TimeSpan.FromMilliseconds(400);
@@ -179,7 +206,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
                     _activeEngine = "WinRT";
 
                     string tag = recognizer.CurrentLanguage?.LanguageTag ?? language.LanguageTag;
-                    Report($"Monitor de voz ativo ({tag}). Diga: abrir bloco de notas, abrir Google Chrome ou abrir Microsoft Edge.");
+                    Report($"Monitor de voz ativo ({tag}). Diga \"{WakeWord}\", aguarde \"Aguardando o pedido\" e peça para abrir algo.");
                     return true;
                 }
                 catch (Exception ex)
@@ -220,7 +247,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
                 installed[0];
 
             var engine = new SpeechRecognitionEngine(chosen);
-            var gb = new GrammarBuilder(new Choices(CommandPhrases)) { Culture = chosen.Culture };
+            var gb = new GrammarBuilder(new Choices(BuildRecognitionPhrases())) { Culture = chosen.Culture };
             engine.LoadGrammar(new Grammar(gb));
             engine.SpeechRecognized += OnSapiRecognized;
             engine.RecognizeCompleted += OnSapiCompleted;
@@ -230,7 +257,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
             _sapiRecognizer = engine;
             _listening = true;
             _activeEngine = "SAPI";
-            Report($"Monitor de voz ativo ({chosen.Culture.Name}). Diga: abrir bloco de notas, abrir Google Chrome ou abrir Microsoft Edge.");
+            Report($"Monitor de voz ativo ({chosen.Culture.Name}). Diga \"{WakeWord}\", aguarde \"Aguardando o pedido\" e peça para abrir algo.");
             return true;
         }
         catch (Exception ex)
@@ -290,17 +317,18 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
         WinSpeech.SpeechRecognitionResult result = args.Result;
         string text = result.Text?.Trim() ?? string.Empty;
+        AppLog.Voice($"Reconhecido: \"{text}\" (confiança {result.Confidence}, status {result.Status})");
 
         try
         {
             if (_dispatcher.IsDisposed)
             {
-                HandleRecognized(text, result.Confidence == WinSpeech.SpeechRecognitionConfidence.Rejected);
+                HandleRecognized(text, result.Confidence == WinSpeech.SpeechRecognitionConfidence.Rejected || result.Status != WinSpeech.SpeechRecognitionResultStatus.Success);
                 return;
             }
 
             _dispatcher.BeginInvoke(() =>
-                HandleRecognized(text, result.Confidence == WinSpeech.SpeechRecognitionConfidence.Rejected));
+                HandleRecognized(text, result.Confidence == WinSpeech.SpeechRecognitionConfidence.Rejected || result.Status != WinSpeech.SpeechRecognitionResultStatus.Success));
         }
         catch
         {
@@ -312,7 +340,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
         WinSpeech.SpeechContinuousRecognitionSession sender,
         WinSpeech.SpeechContinuousRecognitionCompletedEventArgs args)
     {
-        if (_disposed || !_enabled || _activeEngine != "WinRT")
+        if (_disposed || !_enabled || !_listening || _activeEngine != "WinRT")
         {
             return;
         }
@@ -329,6 +357,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
         string text = e.Result?.Text?.Trim() ?? string.Empty;
         float confidence = e.Result?.Confidence ?? 0f;
+        AppLog.Voice($"Reconhecido: \"{text}\" (confiança {confidence:P0})");
 
         try
         {
@@ -348,7 +377,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
     private void OnSapiCompleted(object? sender, RecognizeCompletedEventArgs e)
     {
-        if (_disposed || !_enabled || _activeEngine != "SAPI")
+        if (_disposed || !_enabled || !_listening || _activeEngine != "SAPI")
         {
             return;
         }
@@ -358,14 +387,20 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
     private void ScheduleRestart(string message)
     {
-        if (_disposed || !_enabled)
+        if (_disposed || !_enabled || _capturing)
         {
             return;
         }
 
+        if (DateTime.Now - _lastRestartAt < TimeSpan.FromSeconds(3))
+        {
+            return;
+        }
+
+        _lastRestartAt = DateTime.Now;
         _listening = false;
         _activeEngine = "";
-        Report(message);
+        AppLog.Voice(message);
 
         try
         {
@@ -373,7 +408,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
             {
                 _dispatcher.BeginInvoke(() =>
                 {
-                    if (!_disposed && _enabled)
+                    if (!_disposed && _enabled && !_capturing)
                     {
                         _restartTimer.Start();
                     }
@@ -386,19 +421,47 @@ internal sealed class VoiceCommandMonitor : IDisposable
         }
     }
 
-    private void HandleRecognized(string text, bool rejected)
+    private void HandleRecognized(string text, bool rejected, bool ignoreCooldown = false)
     {
         if (_disposed || !_enabled || string.IsNullOrWhiteSpace(text) || rejected)
         {
             return;
         }
 
-        if (DateTime.Now - _lastTriggerAt < TimeSpan.FromSeconds(2))
+        if (!ignoreCooldown && DateTime.Now - _lastTriggerAt < TimeSpan.FromSeconds(2))
         {
             return;
         }
 
-        AppLog.Voice($"Reconhecido: {text}");
+        // Se o nome de chamada veio junto com o pedido ("computador abrir bloco de notas"),
+        // remove o nome e executa o pedido; se veio sozinho, responde e abre a captura do pedido.
+        if (TryStripWakeWord(text, out string remainder))
+        {
+            _lastTriggerAt = DateTime.Now;
+            if (string.IsNullOrWhiteSpace(remainder))
+            {
+                _ = StartCommandCaptureAsync();
+            }
+            else
+            {
+                ProcessPhrase(remainder);
+            }
+
+            return;
+        }
+
+        // Compatibilidade: pedidos ditos diretamente, sem o nome de chamada, também funcionam.
+        ProcessPhrase(text);
+    }
+
+    private void ProcessPhrase(string text)
+    {
+        if (IsQuestionTrigger(text))
+        {
+            _lastTriggerAt = DateTime.Now;
+            _ = StartVoiceQuestionAsync();
+            return;
+        }
 
         VoiceCommandResult result = VoiceCommandProcessor.TryExecute(text);
         if (!string.IsNullOrWhiteSpace(result.Feedback))
@@ -421,6 +484,257 @@ internal sealed class VoiceCommandMonitor : IDisposable
         {
             _lastTriggerAt = DateTime.Now;
             HandleAiQuestion(text);
+        }
+    }
+
+    private bool TryStripWakeWord(string text, out string remainder)
+    {
+        remainder = text;
+        string clean = NormalizeText(text);
+        string wake = NormalizeText(WakeWord);
+        if (string.IsNullOrWhiteSpace(wake))
+        {
+            return false;
+        }
+
+        string[] candidates = WakePrefixes
+            .Select(prefix => $"{prefix} {wake}")
+            .Append(wake)
+            .ToArray();
+
+        foreach (string candidate in candidates)
+        {
+            if (clean == candidate || clean.StartsWith(candidate + " ", StringComparison.Ordinal))
+            {
+                int dropWords = candidate.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+                string[] words = text.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                remainder = string.Join(' ', words.Skip(dropWords)).TrimStart(',', ':');
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string NormalizeText(string text)
+    {
+        string normalized = text.Trim().ToLowerInvariant().Normalize(System.Text.NormalizationForm.FormD);
+        var sb = new System.Text.StringBuilder(normalized.Length);
+        foreach (char c in normalized)
+        {
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
+            {
+                sb.Append(c);
+            }
+        }
+
+        string cleaned = sb.ToString().Normalize(System.Text.NormalizationForm.FormC);
+        var result = new System.Text.StringBuilder(cleaned.Length);
+        bool lastSpace = false;
+        foreach (char c in cleaned)
+        {
+            bool keep = char.IsLetterOrDigit(c) || c == ' ';
+            char r = keep ? c : ' ';
+            if (r == ' ')
+            {
+                if (!lastSpace)
+                {
+                    result.Append(' ');
+                    lastSpace = true;
+                }
+            }
+            else
+            {
+                result.Append(r);
+                lastSpace = false;
+            }
+        }
+
+        return result.ToString().Trim();
+    }
+
+    private static bool IsQuestionTrigger(string text)
+    {
+        string clean = NormalizeText(text);
+        foreach (string term in QuestionTriggerTerms)
+        {
+            if (clean.Contains(term, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Captura uma única frase em ditado livre para enviar como pergunta à IA.
+    /// A escuta contínua de comandos é pausada durante a captura para não competir pelo microfone.
+    /// </summary>
+    private async Task StartVoiceQuestionAsync()
+    {
+        if (_disposed || !_enabled || _capturing)
+        {
+            return;
+        }
+
+        _capturing = true;
+        _listening = false;
+        _activeEngine = "";
+        _restartTimer.Stop();
+        StopEngineOnly();
+
+        WinSpeech.SpeechRecognizer? recognizer = null;
+        try
+        {
+            if (!_settings.AiEnabled || !_ai.IsConfigured)
+            {
+                const string msg = "Modo IA sem chave configurada. Defina a chave em Voz e IA.";
+                _speaker.Speak(msg);
+                Report(msg);
+                return;
+            }
+
+            Language language = BuildWinRtCandidates(WinSpeech.SpeechRecognizer.SupportedGrammarLanguages).FirstOrDefault()
+                ?? WinSpeech.SpeechRecognizer.SystemSpeechLanguage
+                ?? new Language("pt-BR");
+
+            Report("Pode falar sua pergunta agora...");
+            recognizer = new WinSpeech.SpeechRecognizer(language);
+            recognizer.Constraints.Add(
+                new WinSpeech.SpeechRecognitionTopicConstraint(
+                    WinSpeech.SpeechRecognitionScenario.Dictation, "aiQuestion"));
+
+            WinSpeech.SpeechRecognitionCompilationResult compilation = await recognizer.CompileConstraintsAsync();
+            AppLog.Voice($"[Ditado] {language.LanguageTag}: compilação {compilation.Status}");
+            if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
+            {
+                const string msg = "Ditado de pergunta indisponível neste Windows. Use o menu Perguntar para a IA.";
+                Report(msg);
+                return;
+            }
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            WinSpeech.SpeechRecognitionResult result =
+                await recognizer.RecognizeAsync().AsTask(cts.Token);
+
+            string question = result.Text?.Trim() ?? string.Empty;
+            AppLog.Voice($"[Ditado] Reconhecido: \"{question}\" (status {result.Status})");
+
+            if (result.Status == WinSpeech.SpeechRecognitionResultStatus.Success &&
+                !string.IsNullOrWhiteSpace(question))
+            {
+                HandleAiQuestion(question);
+            }
+            else
+            {
+                Report("Não entendi a pergunta. Tente novamente dizendo 'perguntar para a IA'.");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            AppLog.Voice("[Ditado] Tempo esgotado aguardando a pergunta.");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Capturar pergunta por voz", ex);
+            Report("Falha ao ouvir a pergunta (veja o log).");
+        }
+        finally
+        {
+            TryDisposeWin(recognizer);
+            _capturing = false;
+            if (!_disposed && _enabled)
+            {
+                _restartTimer.Start();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Após ouvir o nome de chamada, responde em voz alta e captura um único pedido.
+    /// </summary>
+    private async Task StartCommandCaptureAsync()
+    {
+        if (_disposed || !_enabled || _capturing)
+        {
+            return;
+        }
+
+        _capturing = true;
+        _listening = false;
+        _activeEngine = "";
+        _restartTimer.Stop();
+        StopEngineOnly();
+
+        WinSpeech.SpeechRecognizer? recognizer = null;
+        try
+        {
+            const string prompt = "Aguardando o pedido.";
+            Report(prompt);
+            _speaker.Speak(prompt);
+            await Task.Delay(2200);
+
+            Language language = BuildWinRtCandidates(WinSpeech.SpeechRecognizer.SupportedGrammarLanguages).FirstOrDefault()
+                ?? WinSpeech.SpeechRecognizer.SystemSpeechLanguage
+                ?? new Language("pt-BR");
+
+            recognizer = new WinSpeech.SpeechRecognizer(language);
+            recognizer.Timeouts.InitialSilenceTimeout = TimeSpan.FromSeconds(12);
+            recognizer.Timeouts.EndSilenceTimeout = TimeSpan.FromMilliseconds(500);
+            recognizer.Timeouts.BabbleTimeout = TimeSpan.Zero;
+
+            // Mesma lista do reconocimento contínuo: mais estável que ditado neste Windows.
+            string[] phrases = CommandPhrases
+                .Concat(QuestionTriggerTerms)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            recognizer.Constraints.Add(new WinSpeech.SpeechRecognitionListConstraint(phrases, "commandedPhrases"));
+
+            WinSpeech.SpeechRecognitionCompilationResult compilation =
+                await recognizer.CompileConstraintsAsync();
+
+            AppLog.Voice($"[Pedido] {language.LanguageTag}: compilação {compilation.Status} (lista de comandos)");
+            if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
+            {
+                Report("Não foi possível ouvir o pedido. Tente novamente.");
+                return;
+            }
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            WinSpeech.SpeechRecognitionResult result =
+                await recognizer.RecognizeAsync().AsTask(cts.Token);
+
+            string phrase = result.Text?.Trim() ?? string.Empty;
+            AppLog.Voice($"[Pedido] Reconhecido: \"{phrase}\" (confiança {result.Confidence}, status {result.Status})");
+
+            if (!string.IsNullOrWhiteSpace(phrase))
+            {
+                HandleRecognized(phrase, result.Confidence == WinSpeech.SpeechRecognitionConfidence.Rejected, ignoreCooldown: true);
+            }
+            else
+            {
+                _speaker.Speak("Não entendi o pedido.");
+                Report("Não entendi o pedido. Diga o nome de chamada e tente novamente.");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            AppLog.Voice("[Pedido] Tempo esgotado aguardando o pedido.");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Capturar pedido por voz", ex);
+            Report("Falha ao ouvir o pedido (veja o log).");
+        }
+        finally
+        {
+            TryDisposeWin(recognizer);
+            _capturing = false;
+            if (!_disposed && _enabled)
+            {
+                _restartTimer.Start();
+            }
         }
     }
 
@@ -486,6 +800,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _restartTimer.Stop();
         StopEngineOnly();
         _listening = false;
+        _capturing = false;
         _activeEngine = "";
         Report(message);
     }
