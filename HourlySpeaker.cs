@@ -11,6 +11,7 @@ internal sealed class HourlySpeaker : IDisposable
     private readonly object _gate = new();
     private DateTime _lastAnnouncedHour = DateTime.MinValue;
     private bool _speaking;
+    private string? _pendingText;
     private bool _disposed;
 
     public void Check(DateTime now)
@@ -68,8 +69,16 @@ internal sealed class HourlySpeaker : IDisposable
 
         lock (_gate)
         {
-            if (_disposed || _speaking)
+            if (_disposed)
             {
+                return;
+            }
+
+            if (_speaking)
+            {
+                // Não descarta a resposta da IA só porque "Aguardando o pedido."
+                // ainda está sendo falada: guarda a frase mais recente para falar em seguida.
+                _pendingText = text.Trim();
                 return;
             }
 
@@ -95,9 +104,17 @@ internal sealed class HourlySpeaker : IDisposable
             }
             finally
             {
+                string? next;
                 lock (_gate)
                 {
-                    _speaking = false;
+                    next = _pendingText;
+                    _pendingText = null;
+                    _speaking = next is not null;
+                }
+
+                if (next is not null)
+                {
+                    StartSpeechThread(next);
                 }
             }
         })

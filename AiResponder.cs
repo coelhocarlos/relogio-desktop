@@ -46,6 +46,33 @@ internal sealed class AiResponder
             ? "nvidia/nemotron-3.5-lightning-30b-a3b"
             : _settings.AiModel.Trim();
 
+        // Modelos reasoning (ex.: nemotron) gastam muitos tokens pensando antes de
+        // produzir "content". Com max_tokens baixo a resposta volta vazia.
+        (string? Answer, string? Error) first = await PostChatAsync(endpoint, model, question, 2048, ct).ConfigureAwait(false);
+        if (first.Error is not null)
+        {
+            return first.Error;
+        }
+
+        string? answer = first.Answer;
+        if (string.IsNullOrWhiteSpace(answer))
+        {
+            (string? Answer, string? Error) retry = await PostChatAsync(endpoint, model, question, 4096, ct).ConfigureAwait(false);
+            if (retry.Error is not null)
+            {
+                return retry.Error;
+            }
+
+            answer = retry.Answer;
+        }
+
+        return string.IsNullOrWhiteSpace(answer)
+            ? "A IA não retornou texto para essa pergunta. Tente novamente com uma frase mais curta."
+            : answer.Trim();
+    }
+
+    private async Task<(string? Answer, string? Error)> PostChatAsync(string endpoint, string model, string question, int maxTokens, CancellationToken ct)
+    {
         var payload = new
         {
             model,
@@ -55,11 +82,11 @@ internal sealed class AiResponder
                 new { role = "user", content = question }
             },
             temperature = 0.2,
-            max_tokens = 800
+            max_tokens = maxTokens
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _settings.AiApiKey.Trim());
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", (_settings.AiApiKey ?? string.Empty).Trim());
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
 
@@ -76,7 +103,7 @@ internal sealed class AiResponder
                     ? "A chave de API foi recusada (HTTP 401). Gere uma nova chave em build.nvidia.com/settings/api-keys."
                     : $"A IA retornou erro {status}. Verifique a chave, modelo e endpoint.";
 
-            return detail;
+            return (null, detail);
         }
 
         try
@@ -93,9 +120,12 @@ internal sealed class AiResponder
                     string? text = content.GetString();
                     if (!string.IsNullOrWhiteSpace(text))
                     {
-                        return text.Trim();
+                        return (text.Trim(), null);
                     }
                 }
+
+                string reason = first.TryGetProperty("finish_reason", out JsonElement fr) ? fr.GetString() ?? "?" : "?";
+                AppLog.Voice($"[IA] Resposta vazia (max_tokens={maxTokens}, finish_reason={reason}).");
             }
         }
         catch (Exception ex)
@@ -103,7 +133,7 @@ internal sealed class AiResponder
             AppLog.Error("Ler resposta da IA", ex);
         }
 
-        return "Não foi possível ler a resposta da IA.";
+        return (null, null);
     }
 
     private string ResolveEndpoint()

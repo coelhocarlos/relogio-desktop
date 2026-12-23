@@ -83,14 +83,18 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _watchdogTimer.Start();
 
         // Se algo foi falado após o nome de chamada mas não bateu com nenhum comando,
-        // tenta capturar como pergunta livre para a IA.
-        _unmatchedTimer = new Timer { Interval = 1800 };
+        // avisa e volta a aguardar o nome de chamada sem parar o microfone.
+        _unmatchedTimer = new Timer { Interval = 3000 };
         _unmatchedTimer.Tick += (_, _) =>
         {
             _unmatchedTimer.Stop();
             if (!_disposed && _enabled && !_capturing && _awaitingCommandUntil > DateTime.Now && _sawUnmatchedSpeech)
             {
-                _ = StartVoiceQuestionAsync();
+                // Volta silenciosamente a aguardar o nome de chamada, sem ficar
+                // repetindo "Não entendi" a cada ruído captado pelo microfone.
+                AppLog.Voice("Pedido não reconhecido após o nome de chamada; voltando a aguardar o nome.");
+                _awaitingCommandUntil = DateTime.MinValue;
+                _sawUnmatchedSpeech = false;
             }
         };
     }
@@ -117,10 +121,10 @@ internal sealed class VoiceCommandMonitor : IDisposable
     }
 
     /// <summary>
-    /// Gramática da escuta contínua: APENAS o nome de chamada (sozinho ou seguido de um comando).
-    /// Comandos soltos não entram na gramática contínua, para que ruído/TV não seja
-    /// forçado a virar "abra chrome"/"abra edge" e abrir abas sem querer.
-    /// Após ouvir o nome de chamada, o pedido é capturado em uma única escuta livre.
+    /// Gramática da escuta contínua: nome de chamada, wake+comando e comandos.
+    /// Comandos soltos ficam na gramática (para serem reconhecidos após o wake word),
+    /// mas só são EXECUTADOS quando há nome de chamada ou janela de espera ativa.
+    /// Isso evita abrir apps por ruído sem depender de captura one-shot (que falha no WinRT).
     /// </summary>
     private string[] BuildRecognitionPhrases()
     {
@@ -130,6 +134,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
             phrases.Add(wake);
         }
 
+        phrases.AddRange(CommandPhrases);
         foreach (string command in CommandPhrases)
         {
             phrases.Add($"{WakeWord} {command}");
@@ -243,7 +248,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
                     WinSpeech.SpeechRecognitionCompilationResult compilation =
                         recognizer.CompileConstraintsAsync().AsTask().GetAwaiter().GetResult();
 
-                    AppLog.Voice($"[WinRT] {language.LanguageTag}: compilação {compilation.Status} (somente nome de chamada)");
+                    AppLog.Voice($"[WinRT] {language.LanguageTag}: compilação {compilation.Status} (nome de chamada + comandos)");
 
                     if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
                     {
@@ -496,9 +501,11 @@ internal sealed class VoiceCommandMonitor : IDisposable
             return;
         }
 
-        if (rejected)
+        bool awaiting = _awaitingCommandUntil > DateTime.Now;
+
+        if (rejected || string.IsNullOrWhiteSpace(text))
         {
-            if (string.IsNullOrWhiteSpace(text))
+            if (awaiting && !_capturing)
             {
                 NoteUnmatchedSpeech();
             }
@@ -511,27 +518,19 @@ internal sealed class VoiceCommandMonitor : IDisposable
             return;
         }
 
-        bool awaiting = _awaitingCommandUntil > DateTime.Now;
-        if (awaiting && !string.IsNullOrWhiteSpace(text))
-        {
-            _awaitingCommandUntil = DateTime.MinValue;
-            _sawUnmatchedSpeech = false;
-            _unmatchedTimer.Stop();
-        }
-
-        // Somente o nome de chamada autoriza uma ação. "computador" sozinho responde
-        // "Aguardando o pedido." e abre uma captura única para o comando/pergunta;
-        // "computador abrir bloco de notas" executa direto.
+        // O nome de chamada autoriza o pedido, mesmo na mesma frase ("computador abra chrome")
+        // ou na frase seguinte, dentro da janela de espera. Confiança Low é aceita após
+        // o nome de chamada porque o WinRT costuma classificar fala real como Low neste PC.
         if (TryStripWakeWord(text, out string remainder))
         {
             _lastTriggerAt = DateTime.Now;
+            _awaitingCommandUntil = DateTime.MinValue;
+            _sawUnmatchedSpeech = false;
+            _unmatchedTimer.Stop();
+
             if (string.IsNullOrWhiteSpace(remainder))
             {
-                _ = StartAwaitingCommandAsync();
-            }
-            else if (lowConfidence)
-            {
-                AppLog.Voice($"Ignorado pedido de baixa confiança: \"{text}\"");
+                StartAwaitingCommand();
             }
             else
             {
@@ -541,88 +540,36 @@ internal sealed class VoiceCommandMonitor : IDisposable
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(text))
+        if (awaiting)
         {
-            AppLog.Voice($"Ignorado sem nome de chamada: \"{text}\"");
-        }
-    }
-
-    /// <summary>
-    /// Após ouvir o nome de chamada, fala "Aguardando o pedido." e captura uma única
-    /// frase livre (comando ou pergunta). Se não entender, volta a aguardar o nome.
-    /// </summary>
-    private async Task StartAwaitingCommandAsync()
-    {
-        if (_disposed || !_enabled || _capturing)
-        {
+            // Dentro da janela aberta pelo nome de chamada, aceita inclusive confiança Low:
+            // o WinRT classifica fala real como Low neste PC, e a gramática só contém
+            // comandos conhecidos (com intenção de abrir validada no processador).
+            _lastTriggerAt = DateTime.Now;
+            _awaitingCommandUntil = DateTime.MinValue;
+            _sawUnmatchedSpeech = false;
+            _unmatchedTimer.Stop();
+            ProcessPhrase(text, fromWakeWord: true, awaiting: true);
             return;
         }
 
-        _capturing = true;
-        _awaitingCommandUntil = DateTime.Now.AddSeconds(12);
+        // Sem nome de chamada e fora da janela de espera: nunca executa nada.
+        AppLog.Voice($"Ignorado sem nome de chamada: \"{text}\"");
+    }
+
+    /// <summary>
+    /// Após ouvir o nome de chamada, responde "Aguardando o pedido." e mantém a mesma
+    /// sessão contínua ativa por uma janela de tempo para o comando seguinte.
+    /// Não interrompe nem recompila o microfone (captura one-shot falha no WinRT deste PC).
+    /// </summary>
+    private void StartAwaitingCommand()
+    {
+        _awaitingCommandUntil = DateTime.Now.AddSeconds(18);
         _sawUnmatchedSpeech = false;
         _unmatchedTimer.Stop();
-        _listening = false;
-        _activeEngine = "";
-        _restartTimer.Stop();
-        StopEngineOnly();
-
         const string prompt = "Aguardando o pedido.";
         Report(prompt);
         _speaker.Speak(prompt);
-
-        try
-        {
-            Language language = BuildWinRtCandidates(WinSpeech.SpeechRecognizer.SupportedGrammarLanguages).FirstOrDefault()
-                ?? WinSpeech.SpeechRecognizer.SystemSpeechLanguage
-                ?? new Language("pt-BR");
-
-            CapturedSpeech? captured = await TryCaptureTopicAsync(
-                language, WinSpeech.SpeechRecognitionScenario.WebSearch, "pedido", 10);
-            captured ??= await TryCaptureTopicAsync(
-                language, WinSpeech.SpeechRecognitionScenario.Dictation, "pedido", 7);
-
-            if (captured is null || string.IsNullOrWhiteSpace(captured.Text))
-            {
-                const string retry = "Não entendi. Diga o nome de chamada e repita o pedido.";
-                _speaker.Speak(retry);
-                Report(retry);
-                return;
-            }
-
-            if (captured.LowConfidence)
-            {
-                AppLog.Voice($"Ignorado pedido de baixa confiança: \"{captured.Text}\"");
-                const string retry = "Não entendi. Repita o pedido após dizer o nome de chamada.";
-                _speaker.Speak(retry);
-                Report(retry);
-                return;
-            }
-
-            string phrase = captured.Text;
-            if (_dispatcher.IsDisposed)
-            {
-                ProcessPhrase(phrase, fromWakeWord: true, awaiting: true);
-            }
-            else
-            {
-                _dispatcher.BeginInvoke(() => ProcessPhrase(phrase, fromWakeWord: true, awaiting: true));
-            }
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("Capturar pedido por voz", ex);
-            Report("Não foi possível ouvir o pedido. Voltando a aguardar o nome de chamada.");
-        }
-        finally
-        {
-            _capturing = false;
-            _awaitingCommandUntil = DateTime.MinValue;
-            if (!_disposed && _enabled)
-            {
-                _restartTimer.Start();
-            }
-        }
     }
 
     private void NoteUnmatchedSpeech()
@@ -794,9 +741,9 @@ internal sealed class VoiceCommandMonitor : IDisposable
             Report("Pode falar sua pergunta agora...");
 
             CapturedSpeech? captured = await TryCaptureTopicAsync(
-                language, WinSpeech.SpeechRecognitionScenario.WebSearch, "webSearch", 10);
+                language, WinSpeech.SpeechRecognitionScenario.WebSearch, "webSearch", 6);
             captured ??= await TryCaptureTopicAsync(
-                language, WinSpeech.SpeechRecognitionScenario.Dictation, "dictation", 10);
+                language, WinSpeech.SpeechRecognitionScenario.Dictation, "dictation", 4);
 
             string? question = captured is null || captured.LowConfidence ? null : captured.Text;
 
