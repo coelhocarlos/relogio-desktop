@@ -523,17 +523,19 @@ internal sealed class VoiceCommandMonitor : IDisposable
         // o nome de chamada porque o WinRT costuma classificar fala real como Low neste PC.
         if (TryStripWakeWord(text, out string remainder))
         {
-            _lastTriggerAt = DateTime.Now;
             _awaitingCommandUntil = DateTime.MinValue;
             _sawUnmatchedSpeech = false;
             _unmatchedTimer.Stop();
 
             if (string.IsNullOrWhiteSpace(remainder))
             {
+                // Não aplica cooldown ao comando que virá logo após o nome de chamada.
+                _lastTriggerAt = DateTime.MinValue;
                 StartAwaitingCommand();
             }
             else
             {
+                _lastTriggerAt = DateTime.Now;
                 ProcessPhrase(remainder, fromWakeWord: true, awaiting: true);
             }
 
