@@ -52,7 +52,7 @@ dotnet run -c Release
 Ou execute diretamente o binário:
 
 ```text
-bin\Release\net8.0-windows\RelogioDesktop.exe
+bin\Release\net8.0-windows10.0.19041.0\RelogioDesktop.exe
 ```
 
 Para gerar uma pasta pronta para distribuir:
