@@ -612,7 +612,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         ShowBalloon(
             "Voz e IA",
             _settings.VoiceCommandsEnabled
-                ? $"Monitor de voz ativado. Diga \"{_settings.VoiceWakeWord ?? "computador"}\", aguarde \"Aguardando o pedido\" e peça para abrir o Bloco de Notas, Chrome ou Edge."
+                ? $"Monitor de voz ativado somente para pedidos à IA. Diga \"{_settings.VoiceWakeWord ?? "computador"}\" e depois \"perguntar para a IA\"."
                 : "Monitor de voz desativado.");
     }
 

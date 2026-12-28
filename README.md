@@ -29,7 +29,7 @@ Overlay para Windows que desenha um relógio, métricas do computador e o clima 
 - Inicialização automática opcional junto com o Windows, sem privilégios de administrador.
 - Janela transparente ao mouse e sem ativação: pastas, ícones, área de trabalho e demais programas continuam funcionando normalmente.
 - Reorganização automática quando monitores são conectados/desconectados ou a resolução muda.
-- Monitor de voz opcional com reconhecimento local do Windows (WinRT `Windows.Media.SpeechRecognition`, com fallback SAPI): ativado pelo nome de chamada **"computador"** (configurável), responde "Aguardando o pedido.", abre **Bloco de Notas**, **Google Chrome** ou **Microsoft Edge** por comando falado e envia perguntas faladas para a IA.
+- Monitor de voz opcional **somente para pedidos à IA**, com reconhecimento local do Windows (WinRT `Windows.Media.SpeechRecognition`, com fallback SAPI): ativado pelo nome de chamada **"computador"** (configurável), **sem falar "Aguardando o pedido."** e **sem abrir Bloco de Notas, Google Chrome ou Microsoft Edge por voz**.
 - Modo IA opcional para perguntas por voz ou pelo menu, com endpoint compatível OpenAI (inclui NVIDIA NIM). A resposta é falada com a voz do Windows.
 
 > **Nota sobre API "free":** não existe uma chave universal gratuita e ilimitada para IA/STT. O reconhecimento de comandos usa o reconhecedor local do Windows, sem API e sem custo. Para perguntas com IA, você precisa de uma chave/endpoint de um provedor (por exemplo, NVIDIA NIM ou OpenAI-compatible). O app não inclui nem compartilha chaves.
@@ -84,9 +84,9 @@ O aplicativo inicia minimizado, apenas com o ícone na bandeja do sistema.
   - **Todos os monitores**: volta a desenhar em todos os monitores conectados (padrão).
   - **Monitor 1**, **Monitor 2**, ...: mantém o overlay apenas naquele monitor; o principal aparece identificado. A escolha é salva e reaplicada ao reiniciar. Se o monitor escolhido for desconectado, o aplicativo volta automaticamente para **Todos os monitores**.
 - **Voz e IA**:
-  - **Monitor de voz (comandos)**: ativa/desativa a escuta pelo microfone. Por padrão, diga o nome de chamada **"computador"** (ou "ok computador", "ei computador"); o app responde **"Aguardando o pedido."** e fica atento por ~18 s ao comando: "abrir bloco de notas", "abrir Google Chrome", "abrir Microsoft Edge", "que horas são" ou "perguntar para a IA". Também funciona em uma frase só: "computador abrir bloco de notas". **Nenhum comando é executado sem o nome de chamada ou sem essa janela de espera**, e para abrir apps é exigida a intenção de abrir ("abrir", "abra", "abre") junto ao nome do app — assim ruído, TV ou conversas não abrem navegadores sozinhos. Se nada for entendido ou ficar ocioso, o app volta silenciosamente a aguardar o nome de chamada (watchdog reaparelha o microfone a cada 60 s sem resultados). Para perguntas livres à IA, dizer "computador" → "perguntar para a IA" abre a caixa de texto se a fala não for capturada. O nome de chamada pode ser alterado em **Configurar voz e IA...**.
+  - **Monitor de voz (pedidos para a IA)**: ativa/desativa a escuta pelo microfone. O app **não fala "Aguardando o pedido." nem "Não entendi"** e **não abre Bloco de Notas, Chrome ou Edge por voz**. Por padrão, diga o nome de chamada **"computador"** (ou "ok computador", "ei computador") e depois **"perguntar para a IA"** (ou diga "computador perguntar para a IA" em uma frase só); o app tenta ouvir sua pergunta e, se não capturar, abre a caixa de texto para digitar. A resposta da IA é falada. Fora do nome de chamada/janela de ~18 s, nada é executado; se nada for entendido ou ficar ocioso, volta silenciosamente a aguardar o nome de chamada (watchdog reaparelha o microfone a cada 60 s sem resultados). O nome de chamada pode ser alterado em **Configurar voz e IA...**.
   - **Configurar voz e IA...**: ajusta o nome de chamada, provedor de IA, chave de API, endpoint e modelo. A chave fica salva localmente em `config.json`.
-  - **Perguntar para a IA...**: abre uma caixa para digitar a pergunta; a resposta é falada. Também é possível perguntar por voz dizendo "computador" → "perguntar para a IA" → sua pergunta.
+  - **Perguntar para a IA...**: abre uma caixa para digitar a pergunta; a resposta é falada. Pelo microfone, diga "computador" → "perguntar para a IA" → sua pergunta (se a fala não for capturada, a caixa de texto é aberta).
 - **Falar a hora agora**: reproduz o anúncio na hora, para testar a voz sem esperar a próxima hora cheia.
 - **Iniciar com o Windows**: marca/desmarca a inicialização automática. Quando ativado, o relógio abre junto com o Windows, já minimizado na bandeja, sem janela e sem pedir senha de administrador.
 - **Fechar**: encerra o aplicativo por completo.
@@ -202,7 +202,7 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 - **Sem voz**: use **Falar a hora agora** na bandeja para testar. Verifique se há uma voz em português instalada, se o volume do sistema está ativo e se o dispositivo de saída correto está selecionado. Falhas de voz ficam registradas em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
 - **Clima errado ou indisponível**: defina a cidade manualmente em **Clima → Definir cidade...** e verifique a conexão com a internet.
 - **Não inicia com o Windows**: abra a bandeja e confira se **Iniciar com o Windows** está marcado. Se o executável foi movido, a opção é corrigida ao abrir o aplicativo; marque novamente se necessário.
-- **Monitor de voz não responde**: confirme que há um microfone padrão no Windows, que **Voz e IA → Monitor de voz (comandos)** está marcado e que o pacote de Fala/Reconhecimento de fala do Windows está instalado para pt-BR (Configurações > Hora e idioma > Idioma e região > Português (Brasil) > Opções > Fala > Baixar). Fale de forma clara: "computador", espere "Aguardando o pedido." e depois diga "abrir bloco de notas" ou "abrir google chrome". O status aparece em balão na bandeja; reconhecimentos e falhas são registrados em `%LOCALAPPDATA%\RelogioDesktop\voz.log` e `erros.log`.
+- **Monitor de voz não responde**: confirme que há um microfone padrão no Windows, que **Voz e IA → Monitor de voz (pedidos para a IA)** está marcado e que o pacote de Fala/Reconhecimento de fala do Windows está instalado para pt-BR (Configurações > Hora e idioma > Idioma e região > Português (Brasil) > Opções > Fala > Baixar). Fale de forma clara: "computador" e depois "perguntar para a IA"; se a pergunta falada não for capturada, a caixa para digitar é aberta. Não há confirmação falada nem comandos para abrir navegadores. O status aparece em balão na bandeja; reconhecimentos e falhas são registrados em `%LOCALAPPDATA%\RelogioDesktop\voz.log` e `erros.log`.
 - **IA não responde**: verifique se **Voz e IA → Configurar voz e IA...** tem provedor, chave e modelo válidos. A chave não é fornecida pelo app; ela deve vir do seu provedor.
 - **Erros**: consulte o log em `%LOCALAPPDATA%\RelogioDesktop\erros.log`.
 
@@ -230,8 +230,8 @@ Se o executável for movido de pasta, o aplicativo atualiza esse caminho sozinho
 | `NetworkSampler.cs` | Amostragem de rede via `NetworkInterface`. |
 | `HourlySpeaker.cs` | Anúncio da hora via SAPI. |
 | `StartupRegistration.cs` | Ativação da inicialização automática com o Windows (registro do usuário). |
-| `VoiceCommandMonitor.cs` | Escuta contínua de comandos e perguntas (WinRT/SAPI) e aciona ações/IA. |
-| `VoiceCommandProcessor.cs` | Interpreta comandos locais (Bloco de Notas, Chrome, Edge, hora) e extrai perguntas. |
+| `VoiceCommandMonitor.cs` | Escuta contínua somente do nome de chamada e pedidos à IA (WinRT/SAPI), sem falar prompts e sem abrir apps. |
+| `VoiceCommandProcessor.cs` | Extrai perguntas para a IA (sem comandos de abertura de apps). |
 | `VoiceAiDialog.cs` | Configuração de voz/IA: provedor, endpoint, modelo e chave de API. |
 | `AskAiDialog.cs` | Janela para fazer perguntas à IA por texto. |
 | `AiResponder.cs` | Consulta a endpoint compatível OpenAI (NVIDIA NIM). |

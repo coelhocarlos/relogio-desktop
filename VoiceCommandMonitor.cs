@@ -6,27 +6,15 @@ using Timer = System.Windows.Forms.Timer;
 namespace RelogioDesktop;
 
 /// <summary>
-/// Monitor de comandos de voz. Usa o mesmo motor WinRT do VoiceNotepad (lista de comandos
-/// em reconhecimento contínuo, estável no Windows 10) com nome de chamada ("computador").
-/// O ditado livre é usado apenas em capturas únicas e curtas para perguntas à IA.
-/// SAPI é usado apenas como fallback.
+/// Monitor de voz somente para pedidos à IA. Não abre aplicativos nem navegadores,
+/// não fala "Aguardando o pedido." nem mensagens de "Não entendi".
+/// Usa WinRT (lista de comandos em reconhecimento contínuo) com nome de chamada
+/// ("computador") e SAPI apenas como fallback.
 /// </summary>
 internal sealed class VoiceCommandMonitor : IDisposable
 {
     private static readonly string[] CommandPhrases =
     [
-        "abrir bloco de notas", "abre bloco de notas", "abra bloco de notas",
-        "abrir o bloco de notas", "abre o bloco de notas", "abra o bloco de notas",
-        "abrir notepad", "abre notepad", "abra notepad", "open notepad",
-        "abrir microsoft edge", "abre microsoft edge", "abra microsoft edge",
-        "abrir o microsoft edge", "abre o microsoft edge", "abra o microsoft edge",
-        "abrir edge", "abre edge", "abra edge", "abrir o edge", "abre o edge", "abra o edge",
-        "open edge", "open microsoft edge",
-        "abrir google chrome", "abre google chrome", "abra google chrome",
-        "abrir o google chrome", "abre o google chrome", "abra o google chrome",
-        "abrir chrome", "abre chrome", "abra chrome", "abrir o chrome", "abre o chrome", "abra o chrome",
-        "open chrome", "open google chrome",
-        "que horas são", "que horas sao", "hora atual",
         "perguntar para a ia", "perguntar pra ia", "pergunta para a ia", "pergunta pra ia",
         "perguntar a ia", "fazer uma pergunta", "fazer pergunta", "ouvir pergunta",
         "falar com a ia", "assistente pergunta"
@@ -82,8 +70,8 @@ internal sealed class VoiceCommandMonitor : IDisposable
         _watchdogTimer.Tick += (_, _) => CheckWatchdog();
         _watchdogTimer.Start();
 
-        // Se algo foi falado após o nome de chamada mas não bateu com nenhum comando,
-        // avisa e volta a aguardar o nome de chamada sem parar o microfone.
+        // Se algo foi falado após o nome de chamada mas não bateu com nenhum pedido,
+        // volta silenciosamente a aguardar o nome de chamada sem parar o microfone.
         _unmatchedTimer = new Timer { Interval = 3000 };
         _unmatchedTimer.Tick += (_, _) =>
         {
@@ -121,10 +109,9 @@ internal sealed class VoiceCommandMonitor : IDisposable
     }
 
     /// <summary>
-    /// Gramática da escuta contínua: nome de chamada, wake+comando e comandos.
-    /// Comandos soltos ficam na gramática (para serem reconhecidos após o wake word),
-    /// mas só são EXECUTADOS quando há nome de chamada ou janela de espera ativa.
-    /// Isso evita abrir apps por ruído sem depender de captura one-shot (que falha no WinRT).
+    /// Gramática da escuta contínua: somente nome de chamada e pedidos para a IA.
+    /// Nenhuma frase de abertura de Bloco de Notas, Chrome ou Edge existe na gramática,
+    /// portanto ruído não pode abrir navegadores.
     /// </summary>
     private string[] BuildRecognitionPhrases()
     {
@@ -248,7 +235,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
                     WinSpeech.SpeechRecognitionCompilationResult compilation =
                         recognizer.CompileConstraintsAsync().AsTask().GetAwaiter().GetResult();
 
-                    AppLog.Voice($"[WinRT] {language.LanguageTag}: compilação {compilation.Status} (nome de chamada + comandos)");
+                    AppLog.Voice($"[WinRT] {language.LanguageTag}: compilação {compilation.Status} (somente nome de chamada + pedidos à IA)");
 
                     if (compilation.Status != WinSpeech.SpeechRecognitionResultStatus.Success)
                     {
@@ -272,7 +259,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
                     _sawUnmatchedSpeech = false;
 
                     string tag = recognizer.CurrentLanguage?.LanguageTag ?? language.LanguageTag;
-                    Report($"Monitor de voz ativo ({tag}). Diga \"{WakeWord}\", aguarde \"Aguardando o pedido\" e faça o pedido.");
+                    Report($"Monitor de voz ativo ({tag}). Somente para pedidos à IA: diga \"{WakeWord}\" e depois \"perguntar para a IA\".");
                     return true;
                 }
                 catch (Exception ex)
@@ -324,7 +311,7 @@ internal sealed class VoiceCommandMonitor : IDisposable
             _listening = true;
             _activeEngine = "SAPI";
             _lastResultAt = DateTime.Now;
-            Report($"Monitor de voz ativo ({chosen.Culture.Name}). Diga \"{WakeWord}\", aguarde \"Aguardando o pedido\" e faça o pedido.");
+            Report($"Monitor de voz ativo ({chosen.Culture.Name}). Somente para pedidos à IA: diga \"{WakeWord}\" e depois \"perguntar para a IA\".");
             return true;
         }
         catch (Exception ex)
@@ -518,9 +505,8 @@ internal sealed class VoiceCommandMonitor : IDisposable
             return;
         }
 
-        // O nome de chamada autoriza o pedido, mesmo na mesma frase ("computador abra chrome")
-        // ou na frase seguinte, dentro da janela de espera. Confiança Low é aceita após
-        // o nome de chamada porque o WinRT costuma classificar fala real como Low neste PC.
+        // Só o nome de chamada autoriza um pedido à IA (na mesma frase ou nos 18 s seguintes).
+        // Nunca abre apps ou navegadores, e nunca fala "Aguardando o pedido.".
         if (TryStripWakeWord(text, out string remainder))
         {
             _awaitingCommandUntil = DateTime.MinValue;
@@ -529,7 +515,6 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
             if (string.IsNullOrWhiteSpace(remainder))
             {
-                // Não aplica cooldown ao comando que virá logo após o nome de chamada.
                 _lastTriggerAt = DateTime.MinValue;
                 StartAwaitingCommand();
             }
@@ -544,9 +529,6 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
         if (awaiting)
         {
-            // Dentro da janela aberta pelo nome de chamada, aceita inclusive confiança Low:
-            // o WinRT classifica fala real como Low neste PC, e a gramática só contém
-            // comandos conhecidos (com intenção de abrir validada no processador).
             _lastTriggerAt = DateTime.Now;
             _awaitingCommandUntil = DateTime.MinValue;
             _sawUnmatchedSpeech = false;
@@ -560,18 +542,15 @@ internal sealed class VoiceCommandMonitor : IDisposable
     }
 
     /// <summary>
-    /// Após ouvir o nome de chamada, responde "Aguardando o pedido." e mantém a mesma
-    /// sessão contínua ativa por uma janela de tempo para o comando seguinte.
-    /// Não interrompe nem recompila o microfone (captura one-shot falha no WinRT deste PC).
+    /// Após ouvir o nome de chamada, abre silenciosamente uma janela de tempo para
+    /// o pedido à IA, sem falar "Aguardando o pedido." nem "Não entendi".
     /// </summary>
     private void StartAwaitingCommand()
     {
         _awaitingCommandUntil = DateTime.Now.AddSeconds(18);
         _sawUnmatchedSpeech = false;
         _unmatchedTimer.Stop();
-        const string prompt = "Aguardando o pedido.";
-        Report(prompt);
-        _speaker.Speak(prompt);
+        AppLog.Voice("Nome de chamada ouvido; aguardando pedido para a IA (sem confirmação falada).");
     }
 
     private void NoteUnmatchedSpeech()
@@ -588,41 +567,10 @@ internal sealed class VoiceCommandMonitor : IDisposable
 
     private void ProcessPhrase(string text, bool fromWakeWord = false, bool awaiting = false)
     {
-        if (IsQuestionTrigger(text))
+        if ((IsQuestionTrigger(text) || fromWakeWord) && !string.IsNullOrWhiteSpace(text))
         {
             _lastTriggerAt = DateTime.Now;
             _ = StartVoiceQuestionAsync();
-            return;
-        }
-
-        VoiceCommandResult result = VoiceCommandProcessor.TryExecute(text);
-        if (!string.IsNullOrWhiteSpace(result.Feedback))
-        {
-            _lastTriggerAt = DateTime.Now;
-            _speaker.Speak(result.Feedback);
-            Report(result.Feedback);
-            return;
-        }
-
-        if (!string.IsNullOrWhiteSpace(result.QuestionForAi))
-        {
-            _lastTriggerAt = DateTime.Now;
-            HandleAiQuestion(result.QuestionForAi);
-            return;
-        }
-
-        // Após o nome de chamada, qualquer frase livre é tratada como pergunta para a IA.
-        if (fromWakeWord && !string.IsNullOrWhiteSpace(text))
-        {
-            _lastTriggerAt = DateTime.Now;
-            HandleAiQuestion(text);
-            return;
-        }
-
-        if (awaiting)
-        {
-            _speaker.Speak("Não entendi. Repita o pedido.");
-            Report("Não entendi. Repita o pedido após dizer o nome de chamada.");
         }
     }
 
@@ -730,17 +678,13 @@ internal sealed class VoiceCommandMonitor : IDisposable
         {
             if (!_settings.AiEnabled || !_ai.IsConfigured)
             {
-                const string msg = "Modo IA sem chave configurada. Defina a chave em Voz e IA.";
-                _speaker.Speak(msg);
-                Report(msg);
+                Report("Modo IA sem chave configurada. Defina a chave em Voz e IA.");
                 return;
             }
 
             Language language = BuildWinRtCandidates(WinSpeech.SpeechRecognizer.SupportedGrammarLanguages).FirstOrDefault()
                 ?? WinSpeech.SpeechRecognizer.SystemSpeechLanguage
                 ?? new Language("pt-BR");
-
-            Report("Pode falar sua pergunta agora...");
 
             CapturedSpeech? captured = await TryCaptureTopicAsync(
                 language, WinSpeech.SpeechRecognitionScenario.WebSearch, "webSearch", 6);
@@ -755,14 +699,13 @@ internal sealed class VoiceCommandMonitor : IDisposable
             }
             else
             {
-                Report("Não consegui ouvir a pergunta. Abrindo a caixa para digitar...");
+                AppLog.Voice("Pergunta falada não capturada; abrindo caixa de texto para a IA.");
                 QuestionInputRequested?.Invoke();
             }
         }
         catch (Exception ex)
         {
             AppLog.Error("Capturar pergunta por voz", ex);
-            Report("Falha ao ouvir a pergunta. Abrindo a caixa para digitar...");
             QuestionInputRequested?.Invoke();
         }
         finally
@@ -833,17 +776,13 @@ internal sealed class VoiceCommandMonitor : IDisposable
     {
         if (!_settings.AiEnabled)
         {
-            const string msg = "Pergunta detectada, mas o modo IA está desativado. Ative em Voz e IA.";
-            _speaker.Speak(msg);
-            Report(msg);
+            Report("Pergunta detectada, mas o modo IA está desativado. Ative em Voz e IA.");
             return;
         }
 
         if (!_ai.IsConfigured)
         {
-            const string msg = "Modo IA sem chave configurada. Defina a chave em Voz e IA.";
-            _speaker.Speak(msg);
-            Report(msg);
+            Report("Modo IA sem chave configurada. Defina a chave em Voz e IA.");
             return;
         }
 
@@ -860,7 +799,6 @@ internal sealed class VoiceCommandMonitor : IDisposable
             catch (Exception ex)
             {
                 AppLog.Error("Consultar IA por voz", ex);
-                _speaker.Speak("Não consegui obter resposta da inteligência artificial.");
                 Report("Falha ao consultar a IA.");
             }
         });
